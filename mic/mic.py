@@ -109,7 +109,7 @@ def main():
     p.add_argument("--server", default="http://127.0.0.1:8765")
     p.add_argument("--systems", default=DEFAULT_SYSTEMS, help="comma-separated; see :list")
     p.add_argument("--lang", default="nob", choices=["nob", "nno", "eng"])
-    p.add_argument("--keywords", default="", help="names/terms hint (Nordlyd only)")
+    p.add_argument("--keywords", default="", help="names/terms hint (Nordlyd: keywords; Whisper: initial prompt)")
     p.add_argument("--file", nargs="+", help="transcribe these files and exit")
     p.add_argument("--save", default=str(Path(__file__).parent / "recordings"),
                    help="directory to keep takes in ('' to disable). Not committed to git.")

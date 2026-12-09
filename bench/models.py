@@ -4,8 +4,9 @@ Every backend exposes  transcribe(audios: list[np.ndarray], lang: "nob"|"nno"|"e
 with keys text, truncated, n_tokens (+ detected_language for base Qwen3-ASR). Audio is 16 kHz mono float32.
 
 Fairness rules applied here (see README "Method"):
-  - One token budget for every family: token_budget(seconds) new tokens per clip (per 30 s window for Whisper,
-    which is also capped by its 448-token context). Hitting it = runaway, flagged `truncated`.
+  - One token budget for every family and engine: token_budget(seconds) = min(64 + 20·s, 224 per started 30 s).
+    224 is Whisper's own per-window sample length (half its 448-token context; CTranslate2 enforces it), so every
+    system gets the same cap. Normal Norwegian speech needs ~150 tokens per 30 s. Hitting it = `truncated`.
   - Greedy unless the system spec asks for beams. No temperature fallback anywhere.
   - Each model is prompted the way its authors document: Nordlyd via NB's make_prompt(); base Qwen3-ASR via
     qwen_asr.transcribe(); Whisper with language/task tokens, and for >30 s audio the NB-Whisper card's
@@ -21,13 +22,14 @@ import numpy as np
 from bench.common import MODELS, SYSTEMS
 
 SR = 16000
-WHISPER_MAX_NEW = 440          # Whisper's decoder context is 448 tokens including the 4-token prompt
+WHISPER_MAX_NEW = 224          # Whisper's sample length per 30 s window (n_text_ctx // 2), as in OpenAI's decoder
 CT2_CACHE = Path(os.environ.get("NB_CT2_CACHE", Path.home() / ".cache" / "nordlyd-bench" / "ct2"))
 
 
 def token_budget(seconds: float) -> int:
-    """Generous cap: ~20 tokens/s of audio (Norwegian speech is ~5-8). Hitting it == runaway."""
-    return int(64 + 20 * seconds)
+    """Same cap for every system: ~20 tokens/s, at most 224 per started 30 s window. Hitting it == runaway."""
+    import math
+    return int(min(64 + 20 * seconds, WHISPER_MAX_NEW * max(1, math.ceil(seconds / 30))))
 
 
 def resolve(model_key: str) -> str:
@@ -111,6 +113,36 @@ class NordlydVLLM:
                      n_tokens=len(o.outputs[0].token_ids)) for o in outs]
 
 
+def speech_only(audio, pad_s=0.2):
+    """Silero VAD (faster-whisper's bundled model): concatenate detected speech with short gaps; None if none."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    ts = get_speech_timestamps(audio, VadOptions())
+    if not ts:
+        return None
+    gap = np.zeros(int(pad_s * SR), np.float32)
+    parts = []
+    for t in ts:
+        parts += [audio[max(0, t["start"] - int(pad_s * SR)):t["end"] + int(pad_s * SR)], gap]
+    return np.concatenate(parts)
+
+
+class VadGate:
+    """Wraps any backend: decode only what Silero VAD calls speech; no speech -> empty transcript."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def transcribe(self, audios, lang, keywords=""):
+        trimmed = [speech_only(a) for a in audios]
+        keep = [i for i, t in enumerate(trimmed) if t is not None]
+        res = [dict(text="", truncated=False, n_tokens=0, vad="no speech") for _ in audios]
+        if keep:
+            for i, r in zip(keep, self.inner.transcribe([trimmed[i] for i in keep], lang, keywords)):
+                res[i] = dict(r, vad=f"{len(trimmed[i]) / SR:.1f}s speech")
+        return res
+
+
 class QwenBase:
     """Base Qwen3-ASR through its own qwen_asr.transcribe(); language auto-detected (Norwegian is not in
     Qwen3-ASR's supported list, so it cannot be forced). Greedy per the model's generation_config."""
@@ -124,15 +156,18 @@ class QwenBase:
         self.tok = self.wrapper.processor.tokenizer
 
     def transcribe(self, audios, lang, keywords=""):
+        from qwen_asr.inference.utils import parse_asr_output
+
         cap = token_budget(max(len(a) for a in audios) / SR)
         self.wrapper.max_new_tokens = cap
-        outs = self.wrapper.transcribe(audio=[(a, SR) for a in audios], context=keywords or "", language=None)
+        # qwen_asr.transcribe() = _infer_asr() + parse_asr_output() (which also collapses repetitions). Call the
+        # two steps ourselves so truncation is measured on the raw output, before the repetition clean-up.
+        raws = self.wrapper._infer_asr([keywords or ""] * len(audios), list(audios), [None] * len(audios))
         res = []
-        for o in outs:
-            # qwen_asr returns parsed text only; count tokens of "language X<asr_text>text" to detect the cap
-            n = len(self.tok(f"language {o.language}<asr_text>{o.text}", add_special_tokens=False).input_ids)
-            res.append(dict(text=o.text.strip(), truncated=n >= cap - 1, n_tokens=n,
-                            detected_language=o.language))
+        for raw in raws:
+            detected, text = parse_asr_output(raw, user_language=None)
+            n = len(self.tok(raw, add_special_tokens=False).input_ids)
+            res.append(dict(text=text.strip(), truncated=n >= cap - 1, n_tokens=n, detected_language=detected))
         return res
 
 
@@ -141,14 +176,15 @@ class Whisper:
     counts and EOS check). >30 s: the HF pipeline with chunk_length_s=28 and return_timestamps=True, as the
     NB-Whisper model card recommends (without timestamps the chunk merge can duplicate text)."""
 
-    LANG = {"nob": "no", "nno": "nn", "eng": "no"}  # eng = Norwegian speech -> English text (task=translate)
+    LANG = {"nob": "no", "nno": "nn"}
 
-    def __init__(self, model_key: str, device="cuda:0", dtype="bfloat16", beams=1):
+    def __init__(self, model_key: str, device="cuda:0", dtype="bfloat16", beams=1, family="whisper", lang_map=None):
         import torch
         from transformers import WhisperForConditionalGeneration, WhisperProcessor, pipeline
 
         path = resolve(model_key)
         self.device, self.dtype, self.beams = device, getattr(torch, dtype), beams
+        self.family, self.lang_map = family, lang_map or {}
         self.processor = WhisperProcessor.from_pretrained(path)
         self.model = WhisperForConditionalGeneration.from_pretrained(path, torch_dtype=self.dtype).to(device).eval()
         self.tok = self.processor.tokenizer
@@ -157,13 +193,23 @@ class Whisper:
                              feature_extractor=self.processor.feature_extractor, torch_dtype=self.dtype,
                              device=device)
 
-    def _gen_kwargs(self, lang, max_new):
-        return dict(task="translate" if lang == "eng" else "transcribe", language=self.LANG[lang],
-                    num_beams=self.beams, do_sample=False, max_new_tokens=max_new)
+    def task_language(self, lang):
+        """English output per each family's own documentation: NB-Whisper's card uses task=transcribe with
+        language=en; OpenAI Whisper uses task=translate (turbo was not trained for translation)."""
+        if lang == "eng":
+            return ("transcribe", "en") if self.family == "whisper" else ("translate", "no")
+        return "transcribe", self.LANG[self.lang_map.get(lang, lang)]
+
+    def _gen_kwargs(self, lang, max_new, keywords=""):
+        task, language = self.task_language(lang)
+        kw = dict(task=task, language=language, num_beams=self.beams, do_sample=False, max_new_tokens=max_new)
+        if keywords:  # Whisper's context mechanism: previous-text prompt (the analogue of Nordlyd's keywords)
+            import torch
+            kw["prompt_ids"] = torch.tensor(self.processor.get_prompt_ids(keywords), device=self.device)
+        return kw
 
     def transcribe(self, audios, lang, keywords=""):
-        if keywords:
-            raise ValueError("keywords not supported for Whisper here")
+        self._keywords = keywords
         short = [i for i, a in enumerate(audios) if len(a) <= 30 * SR]
         long_ = [i for i, a in enumerate(audios) if len(a) > 30 * SR]
         res = [None] * len(audios)
@@ -181,9 +227,12 @@ class Whisper:
         feats = self.processor.feature_extractor(list(audios), sampling_rate=SR, return_tensors="pt")
         with torch.inference_mode():
             seqs = self.model.generate(input_features=feats.input_features.to(self.device, self.dtype),
-                                       **self._gen_kwargs(lang, max_new))
+                                       **self._gen_kwargs(lang, max_new, self._keywords))
+        prompt = self.processor.get_prompt_ids(self._keywords).tolist() if self._keywords else []
         out = []
         for row in seqs.cpu().tolist():
+            if prompt and row[:len(prompt)] == prompt:   # some versions return the prompt in front: drop it
+                row = row[len(prompt):]
             content = [t for t in row if t not in self.special]
             text = self.tok.decode(content, skip_special_tokens=True).strip()
             # transformers strips the end token from Whisper output, so detect the cap by length
@@ -191,13 +240,14 @@ class Whisper:
         return out
 
     def _long(self, audio, lang):
-        o = self.pipe({"raw": audio, "sampling_rate": SR}, chunk_length_s=28, return_timestamps=True,
-                      generate_kwargs=self._gen_kwargs(lang, min(token_budget(28), WHISPER_MAX_NEW)))
+        # chunks of one recording are decoded in batches of 8, as is standard for long-form pipelines
+        o = self.pipe({"raw": audio, "sampling_rate": SR}, chunk_length_s=28, return_timestamps=True, batch_size=8,
+                      generate_kwargs=self._gen_kwargs(lang, token_budget(28)))
         text = o["text"].strip()
         n = len(self.tok(text, add_special_tokens=False).input_ids)
         windows = max(1, int(np.ceil(len(audio) / SR / 28)))
         # approximate for chunked long-form: flag only when every window would have hit the cap
-        return dict(text=text, truncated=n >= windows * min(token_budget(28), WHISPER_MAX_NEW), n_tokens=n)
+        return dict(text=text, truncated=n >= windows * token_budget(28), n_tokens=n)
 
 
 def ct2_path(model_key: str) -> Path:
@@ -224,7 +274,7 @@ class WhisperCT2:
 
     LANG = Whisper.LANG
 
-    def __init__(self, model_key: str, device="cuda:0", dtype="float16", beams=1):
+    def __init__(self, model_key: str, device="cuda:0", dtype="float16", beams=1, family="whisper", lang_map=None):
         if device.startswith("cuda"):
             import torch  # noqa: F401  (loads the cuBLAS/cuDNN libraries from the torch wheels for ctranslate2)
         from faster_whisper import WhisperModel
@@ -240,12 +290,15 @@ class WhisperCT2:
         import json
         gen = json.loads((Path(resolve(model_key)) / "generation_config.json").read_text())
         self.suppress = sorted(set(gen.get("suppress_tokens") or []))
+        self.family, self.lang_map = family, lang_map or {}
+
+    task_language = Whisper.task_language
 
     def _tokenizer(self, lang):
         from faster_whisper.tokenizer import Tokenizer
 
-        return Tokenizer(self.fw.hf_tokenizer, multilingual=True,
-                         task="translate" if lang == "eng" else "transcribe", language=self.LANG[lang])
+        task, language = self.task_language(lang)
+        return Tokenizer(self.fw.hf_tokenizer, multilingual=True, task=task, language=language)
 
     def transcribe(self, audios, lang, keywords=""):
         if keywords:
@@ -267,10 +320,11 @@ class WhisperCT2:
         tok = self._tokenizer(lang)
         feats = np.stack([pad_or_trim(self.fw.feature_extractor(a)) for a in audios]).astype(np.float32)
         prompt = list(tok.sot_sequence) + [tok.no_timestamps]
-        cap = min(token_budget(max(len(a) for a in audios) / SR), WHISPER_MAX_NEW)
+        cap = token_budget(max(len(a) for a in audios) / SR)
+        # CTranslate2's Whisper generates at most max_length // 2 tokens (OpenAI's sample_len = n_text_ctx // 2)
         out = self.fw.model.generate(
             ctranslate2.StorageView.from_array(feats), [prompt] * len(audios), beam_size=self.beams,
-            max_length=len(prompt) + cap, suppress_blank=True, suppress_tokens=self.suppress)
+            max_length=2 * cap, suppress_blank=True, suppress_tokens=self.suppress)
         res = []
         for r in out:
             ids = [t for t in r.sequences_ids[0] if t < tok.eot]
@@ -280,37 +334,60 @@ class WhisperCT2:
     def _long(self, audio, lang):
         # condition_on_previous_text=False: like the transformers chunked path, each window is decoded on its
         # own (conditioning also leaves no room for a token cap within the 448-token context)
-        segments, _ = self.fw.transcribe(audio, language=self.LANG[lang],
-                                         task="translate" if lang == "eng" else "transcribe",
+        task, language = self.task_language(lang)
+        segments, _ = self.fw.transcribe(audio, language=language, task=task,
                                          beam_size=self.beams, temperature=0.0, vad_filter=False,
                                          condition_on_previous_text=False, suppress_tokens=self.suppress)
         text = " ".join(s.text.strip() for s in segments).strip()
-        return dict(text=text, truncated=False, n_tokens=len(self.fw.hf_tokenizer.encode(text).ids))
+        return dict(text=text, truncated=False, n_tokens=len(self.fw.hf_tokenizer.encode(text, add_special_tokens=False).ids) if text else 0)
+
+
+class WhisperProd(WhisperCT2):
+    """Whisper as typically deployed: faster-whisper transcribe() with its defaults (Silero VAD filter, no-speech
+    threshold 0.6, log-prob threshold -1, compression-ratio check, temperature fallback, condition on previous
+    text, beam 5). Same CTranslate2 weights and suppress list as WhisperCT2."""
+
+    def transcribe(self, audios, lang, keywords=""):
+        task, language = self.task_language(lang)
+        res = []
+        for a in audios:
+            segments, _ = self.fw.transcribe(a, language=language, task=task, vad_filter=True,
+                                             suppress_tokens=self.suppress)
+            text = " ".join(seg.text.strip() for seg in segments).strip()
+            res.append(dict(text=text, truncated=False, n_tokens=len(self.fw.hf_tokenizer.encode(text, add_special_tokens=False).ids) if text else 0))
+        return res
 
 
 def default_dtype(kind: str, device: str) -> str:
     """Each family's standard precision: Nordlyd/Qwen3-ASR bf16 (NB's card requires it), Whisper fp16."""
     if device == "cpu":
         return "float32"
-    return "float16" if kind == "whisper" else "bfloat16"
+    return "float16" if kind.startswith("whisper") else "bfloat16"
 
 
 def load_system(name: str, backend="transformers", device="cuda:0", dtype=None, **kw):
     spec = SYSTEMS[name]
     beams = spec.get("beams", 1)
     dtype = dtype or default_dtype(spec["kind"], device)
+    fam = dict(family=spec.get("family", "whisper"), lang_map=spec.get("lang_map"))
     if spec["kind"] == "nordlyd":
         if backend == "vllm":
             if beams != 1:
                 raise ValueError(f"{name}: beam search is only wired up for the transformers backend")
-            return NordlydVLLM(spec["model"], spec["style"], **kw)
-        return NordlydTransformers(spec["model"], spec["style"], device=device, dtype=dtype, beams=beams)
+            model = NordlydVLLM(spec["model"], spec["style"], **kw)
+        else:
+            model = NordlydTransformers(spec["model"], spec["style"], device=device, dtype=dtype, beams=beams)
+        return VadGate(model) if spec.get("vad") else model
     if spec["kind"] == "qwen":
         if backend != "transformers":
             raise ValueError(f"{name}: only the transformers backend is supported")
         return QwenBase(spec["model"], device=device, dtype=dtype)
+    if spec["kind"] == "whisper_prod":
+        if backend != "ct2":
+            raise ValueError(f"{name}: production Whisper runs on faster-whisper (--backend ct2)")
+        return WhisperProd(spec["model"], device=device, **fam)
     if backend == "ct2":
-        return WhisperCT2(spec["model"], device=device, beams=beams)
+        return WhisperCT2(spec["model"], device=device, beams=beams, **fam)
     if backend != "transformers":
         raise ValueError(f"{name}: backend {backend} not supported (transformers, ct2)")
-    return Whisper(spec["model"], device=device, dtype=dtype, beams=beams)
+    return Whisper(spec["model"], device=device, dtype=dtype, beams=beams, **fam)

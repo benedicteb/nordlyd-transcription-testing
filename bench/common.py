@@ -12,9 +12,14 @@ DATA_DIR = Path(os.environ.get("NB_DATA_DIR", ROOT / "data"))
 RESULTS_DIR = Path(os.environ.get("NB_RESULTS_DIR", ROOT / "results"))
 RAW_DIR = RESULTS_DIR / "raw"
 
-ASR_SETS = ["fleurs_nb", "npsc_nb", "npsc_nn"]        # speech recognition, scored with WER/CER
-TRANSLATION_SETS = ["fleurs_nb2en"]                   # Norwegian speech -> English text, scored with chrF/BLEU
-PROBE_SETS = ["noise_probe"]                          # no speech at all: every output word is a hallucination
+# Speech recognition sets, scored with WER/CER (score.py). Roles:
+HEADLINE_SETS = ["fleurs_nb", "samtale_nb", "samtale_nn"]   # not known to be in NB's training data
+INDOMAIN_SETS = ["npsc_nb", "npsc_nn"]                      # parliament; plausibly seen by both NB families
+ANCHOR_SETS = ["nst"]                                       # NB reports NST numbers on its cards
+ROBUSTNESS_SETS = ["fleurs_noisy", "fleurs_padded"]         # FLEURS + music/noise/babble; + long silences
+ASR_SETS = HEADLINE_SETS + INDOMAIN_SETS + ANCHOR_SETS + ROBUSTNESS_SETS
+TRANSLATION_SETS = ["fleurs_nb2en"]                          # Norwegian speech -> English text (chrF/BLEU)
+PROBE_SETS = ["noise_probe"]                                 # no speech: every output word is a hallucination
 DATASETS = ASR_SETS + TRANSLATION_SETS + PROBE_SETS
 
 # Pinned model revisions (as of 2026-12-09) so results are reproducible.
@@ -46,46 +51,60 @@ PARAMS_M = {
 }
 
 # A "system" = model + decoding settings. Name format is what appears in tables/plots.
-#   kind:     nordlyd | whisper | qwen  (which loader)
+#   kind:     nordlyd | whisper | whisper_prod | qwen  (which loader)
 #   family:   for plots and grouping (default = kind; OpenAI Whisper = "openai")
-#   style:    Nordlyd only: reading_optimised | verbatim
+#   style:    Nordlyd only: reading_optimised | verbatim. Decides which reference style it is compared against.
 #   beams:    beam width (default 1 = greedy, used everywhere unless stated)
+#   vad:      Nordlyd only: run Silero VAD first and decode only the detected speech (as faster-whisper does)
+#   lang_map: override the language token, e.g. {"nno": "nob"} = ask Whisper for "no" on Nynorsk sets
 #   datasets: which sets the system is run on by default
-#   backends: inference engines it supports (transformers always; vllm for Nordlyd; ct2 for Whisper)
-_ASR, _MAIN = ASR_SETS, ASR_SETS + PROBE_SETS
+_CORE = HEADLINE_SETS + INDOMAIN_SETS + ANCHOR_SETS
+_BEHAVIOUR = PROBE_SETS + ["fleurs_padded"]
+_ALL_RO = _CORE + _BEHAVIOUR + TRANSLATION_SETS + ["fleurs_noisy"]
 SYSTEMS = {
-    "nordlyd-1.7b-ro": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised",
-                            datasets=_MAIN + TRANSLATION_SETS),
-    "nordlyd-1.7b-vb": dict(kind="nordlyd", model="nordlyd-1.7b", style="verbatim", datasets=_ASR),
-    "nordlyd-0.6b-ro": dict(kind="nordlyd", model="nordlyd-0.6b", style="reading_optimised",
-                            datasets=_MAIN + TRANSLATION_SETS),
-    "nordlyd-0.6b-vb": dict(kind="nordlyd", model="nordlyd-0.6b", style="verbatim", datasets=_ASR),
+    "nordlyd-1.7b-ro": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", datasets=_ALL_RO),
+    "nordlyd-1.7b-vb": dict(kind="nordlyd", model="nordlyd-1.7b", style="verbatim", datasets=_CORE),
+    "nordlyd-0.6b-ro": dict(kind="nordlyd", model="nordlyd-0.6b", style="reading_optimised", datasets=_ALL_RO),
+    "nordlyd-0.6b-vb": dict(kind="nordlyd", model="nordlyd-0.6b", style="verbatim", datasets=_CORE),
     "nordlyd-1.7b-ro-beam5": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", beams=5,
-                                  datasets=_ASR),
-    # Base Qwen3-ASR, called the way its authors intend (qwen_asr.transcribe, language auto-detected:
-    # Norwegian is not in Qwen3-ASR's supported-language list, so it cannot be forced).
-    "qwen3-asr-1.7b": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b", datasets=_MAIN),
-    "qwen3-asr-0.6b": dict(kind="qwen", family="qwen", model="qwen3-asr-0.6b", datasets=_MAIN),
-    "nb-whisper-large": dict(kind="whisper", model="nb-whisper-large", datasets=_MAIN + TRANSLATION_SETS),
-    "nb-whisper-large-beam5": dict(kind="whisper", model="nb-whisper-large", beams=5, datasets=_ASR),
-    "nb-whisper-large-verbatim": dict(kind="whisper", model="nb-whisper-large-verbatim", datasets=_ASR),
+                                  datasets=HEADLINE_SETS),
+    "nordlyd-1.7b-ro-vad": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", vad=True,
+                                datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb"]),
+    # Sanity check, not a control: base Qwen3-ASR cannot do Norwegian (not in its language list; it is called
+    # the way its authors intend, language auto-detected). Nordlyd starts from NB's custom-tokenizer copy of it.
+    "qwen3-asr-1.7b": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b",
+                           datasets=["fleurs_nb", "samtale_nb", "npsc_nb"] + PROBE_SETS),
+    "qwen3-asr-0.6b": dict(kind="qwen", family="qwen", model="qwen3-asr-0.6b",
+                           datasets=["fleurs_nb", "samtale_nb", "npsc_nb"] + PROBE_SETS),
+    "nb-whisper-large": dict(kind="whisper", model="nb-whisper-large", datasets=_ALL_RO),
+    "nb-whisper-large-beam5": dict(kind="whisper", model="nb-whisper-large", beams=5, datasets=HEADLINE_SETS),
+    "nb-whisper-large-verbatim": dict(kind="whisper", model="nb-whisper-large-verbatim", style="verbatim",
+                                      datasets=_CORE),
     # Bokmål-only model per its card, so not run on Nynorsk.
     "nb-whisper-large-distil-turbo-beta": dict(kind="whisper", model="nb-whisper-large-distil-turbo-beta",
-                                               datasets=["fleurs_nb", "npsc_nb"] + PROBE_SETS),
-    "nb-whisper-medium": dict(kind="whisper", model="nb-whisper-medium", datasets=_MAIN),
+                                               datasets=["fleurs_nb", "samtale_nb", "npsc_nb", "nst"] + PROBE_SETS),
+    "nb-whisper-medium": dict(kind="whisper", model="nb-whisper-medium", datasets=_CORE + PROBE_SETS),
     # Smaller sizes: one FLEURS point each is enough for the size curve.
     "nb-whisper-small": dict(kind="whisper", model="nb-whisper-small", datasets=["fleurs_nb"]),
     "nb-whisper-base": dict(kind="whisper", model="nb-whisper-base", datasets=["fleurs_nb"]),
     "nb-whisper-tiny": dict(kind="whisper", model="nb-whisper-tiny", datasets=["fleurs_nb"]),
-    "whisper-large-v3": dict(kind="whisper", family="openai", model="whisper-large-v3",
-                             datasets=_MAIN + TRANSLATION_SETS),
+    "whisper-large-v3": dict(kind="whisper", family="openai", model="whisper-large-v3", datasets=_ALL_RO),
     "whisper-large-v3-beam5": dict(kind="whisper", family="openai", model="whisper-large-v3", beams=5,
-                                   datasets=_ASR),
+                                   datasets=HEADLINE_SETS),
+    "whisper-large-v3-no": dict(kind="whisper", family="openai", model="whisper-large-v3", lang_map={"nno": "nob"},
+                                datasets=["samtale_nn", "npsc_nn"]),
     "whisper-large-v3-turbo": dict(kind="whisper", family="openai", model="whisper-large-v3-turbo",
-                                   datasets=_MAIN + TRANSLATION_SETS),
+                                   datasets=_CORE + PROBE_SETS + TRANSLATION_SETS),
+    # "Production" Whisper: faster-whisper's transcribe() with its defaults (Silero VAD, no-speech and log-prob
+    # thresholds, temperature fallback, conditioning on previous text), i.e. how people actually deploy it.
+    "nb-whisper-large-prod": dict(kind="whisper_prod", model="nb-whisper-large",
+                                  datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb"]),
+    "whisper-large-v3-prod": dict(kind="whisper_prod", family="openai", model="whisper-large-v3",
+                                  datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb"]),
 }
-BACKENDS = {"nordlyd": ["transformers", "vllm"], "whisper": ["transformers", "ct2"], "qwen": ["transformers"]}
-DEFAULT_EVAL_SYSTEMS = list(SYSTEMS)
+BACKENDS = {"nordlyd": ["transformers", "vllm"], "whisper": ["transformers", "ct2"], "whisper_prod": ["ct2"],
+            "qwen": ["transformers"]}
+DEFAULT_EVAL_SYSTEMS = [s for s, spec in SYSTEMS.items() if "transformers" in BACKENDS[spec["kind"]]]
 
 
 def system_datasets(system: str) -> list[str]:

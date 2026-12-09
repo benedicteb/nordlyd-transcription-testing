@@ -1,10 +1,19 @@
-"""Where and why the families differ: error types, Nynorsk adherence, slices, examples, annotation sample.
+"""Where and why the families differ. -> results/analysis.md, results/annotation/
 
-  uv run python -m bench.analyze               # -> results/analysis.md, results/annotation/to_annotate.csv
+  uv run python -m bench.analyze               # analysis + blinded annotation sheet
   uv run python -m bench.analyze --tag smoke
+  uv run python -m bench.analyze --kappa results/annotation/annotator_A.csv results/annotation/annotator_B.csv
 
-Uses batch-1 transformers outputs. Alignments use the multi-reference basic scoring (best reference per
-utterance, see score.py), so formatting choices covered by NPSC's normalised reference don't count as errors.
+Uses batch-1 transformers outputs and the lenient scoring of score.py (Ordbank variants, multi-reference).
+  - error rate by word type: numbers (numeral lexicon), names (capitalised mid-sentence in the reference),
+    fillers, other
+  - written-standard adherence on Nynorsk sets: share of output words that exist only in Bokmål (Norsk Ordbank
+    word lists), against the same rate in the references
+  - head-to-head: utterance-level win/tie/loss, per-speaker wins, error overlap and oracle WER
+  - slices: clip length, ≤2-word references, overlap (NB Samtale), dialect area, NST microphone
+  - seeded examples where the families disagree
+  - a blinded annotation sheet: the same utterances for every system, hypotheses shuffled and coded; the key is
+    written separately. Two annotators label each row; --kappa reports Cohen's kappa and categories per system.
 """
 from __future__ import annotations
 
@@ -14,22 +23,28 @@ import re
 from collections import Counter
 
 import jiwer
+import numpy as np
 import pandas as pd
 
-from bench.common import ASR_SETS, RAW_DIR, RESULTS_DIR, SYSTEMS, read_jsonl
-from bench.normalize import FILLERS, basic, lenient
-from bench.score import utt_stats
+from bench.common import ASR_SETS, HEADLINE_SETS, RAW_DIR, RESULTS_DIR, SYSTEMS, read_jsonl
+from bench.normalize import FILLERS, basic, pair, wordforms
+from bench.score import corpus_wer, references, system_style, utt_stats
 
-# Systems shown side by side in examples and sampled for annotation (one per family, where available)
-KEY_SYSTEMS = ["nordlyd-1.7b-ro", "nb-whisper-large", "whisper-large-v3", "qwen3-asr-1.7b"]
-ANNOTATE = ["nordlyd-1.7b-ro", "nb-whisper-large", "whisper-large-v3"]
+KEY_SYSTEMS = ["nordlyd-1.7b-ro", "nb-whisper-large", "whisper-large-v3"]
+PAIRS = [("nordlyd-1.7b-ro", "nb-whisper-large"), ("nordlyd-0.6b-ro", "nb-whisper-medium"),
+         ("nb-whisper-large", "whisper-large-v3")]
+CATEGORIES = ["recognition_error", "valid_variant", "number_or_abbreviation_format", "disfluency",
+              "reference_error", "other"]
 
-_NUMWORD = re.compile(r"^(?:\d+|(?:(?:en|ett|to|tre|fire|fem|seks|sju|syv|åtte|ni|ti|elleve|tolv|tretten|fjorten|"
-                      r"femten|seksten|sytten|atten|nitten|tjue|tretti|førti|femti|seksti|sytti|åtti|nitti|hundre|"
-                      r"tusen|million|millioner|milliard|milliarder|og)){2,})$")
-# High-precision Bokmål-only words: their presence in Nynorsk output means the system wrote Bokmål.
-BOKMAAL_MARKERS = {"ikke", "jeg", "hva", "hvordan", "hvorfor", "hvem", "hvilken", "hvilket", "hvilke", "disse",
-                   "noen", "noe", "mye", "hvis", "uten", "selv", "bare", "være", "gjøre", "sier", "kommer", "hennes"}
+_UNITS = ("null|en|ei|ett|eitt|to|tre|fire|fem|seks|sju|syv|åtte|ni|ti|elleve|tolv|tretten|fjorten|femten|seksten|"
+          "sytten|atten|nitten|tjue|tjuge|tretti|tredve|førti|femti|seksti|sytti|åtti|nitti|hundre|tusen|million|"
+          "millioner|milliard|milliarder|og")
+_NUMERAL = re.compile(rf"^(?:{_UNITS})+$")
+_AMBIGUOUS = {"en", "ei", "ett", "eitt", "to", "tre", "ni", "ti", "og", "null"}  # also ordinary words
+
+
+def is_number(w: str) -> bool:
+    return w.isdigit() or any(ch.isdigit() for ch in w) or (_NUMERAL.match(w) is not None and w not in _AMBIGUOUS)
 
 
 def load(system, dataset, tag=""):
@@ -37,47 +52,33 @@ def load(system, dataset, tag=""):
     return read_jsonl(p) if p.exists() else None
 
 
-def best_ref(row, norm=basic):
-    """The reference (primary or alternative) with the fewest edits for this hypothesis."""
-    hyp = norm(row.get("hyp") or "")
-    best, best_e = None, None
-    for ref in [row["ref"]] + list(row.get("refs_alt") or []):
-        r = norm(ref)
-        if not r:
-            continue
-        e = len(r.split()) if not hyp else jiwer.process_words(r, hyp).wer * len(r.split())
-        if best is None or e < best_e:
-            best, best_e = ref, e
-    return best
-
-
 def categories(ref_original: str) -> list[set]:
-    """Per basic-normalised reference token: {'number','name','filler'} (may be empty)."""
-    orig_tokens = re.sub(r"<[A-Za-zÆØÅæøå_]+>", " ", ref_original).split()
+    tokens = re.sub(r"<[A-Za-zÆØÅæøå_]+>", " ", ref_original).split()
     names = set()
-    for i, t in enumerate(orig_tokens):
+    for i, t in enumerate(tokens):
         clean = re.sub(r"\W", "", t)
-        if i > 0 and clean[:1].isupper() and not orig_tokens[i - 1].endswith((".", "!", "?", ":")):
+        if i > 0 and clean[:1].isupper() and not tokens[i - 1].endswith((".", "!", "?", ":")):
             names.add(basic(clean))
-    cats = []
+    out = []
     for w in basic(ref_original).split():
         c = set()
-        if _NUMWORD.match(w) and (w.isdigit() or len(w) >= 4):
+        if is_number(w):
             c.add("number")
         if w in names:
             c.add("name")
         if w in FILLERS:
             c.add("filler")
-        cats.append(c)
-    return cats
+        out.append(c)
+    return out
 
 
-def error_typology(rows):
-    tot, err = Counter(), Counter()
-    subs = Counter()
+def error_typology(rows, style=None):
+    """Per word type: % of reference words not recognised exactly (strict alignment on the basic normaliser, so
+    filler words are still present), plus the most frequent substitutions."""
+    tot, err, subs = Counter(), Counter(), Counter()
     for r in rows:
-        ref_o = best_ref(r)
-        if ref_o is None:
+        ref_o, _ = references(r, style)
+        if not ref_o:
             continue
         ref, hyp = basic(ref_o), basic(r.get("hyp") or "")
         cats = categories(ref_o)
@@ -100,142 +101,221 @@ def error_typology(rows):
                 err[cat] += not ok
             tot["all"] += 1
             err["all"] += not ok
-    rates = {k: (100 * err[k] / tot[k], tot[k]) for k in tot}
-    return rates, subs
+    return {k: (100 * err[k] / tot[k], tot[k]) for k in tot}, subs
 
 
-def nn_leakage(rows):
-    hyp_words = [w for r in rows for w in basic(r.get("hyp") or "").split()]
-    ref_words = [w for r in rows for w in basic(r["ref"]).split()]
-    hl = sum(w in BOKMAAL_MARKERS for w in hyp_words)
-    rl = sum(w in BOKMAAL_MARKERS for w in ref_words)
-    top = Counter(w for w in hyp_words if w in BOKMAAL_MARKERS).most_common(5)
-    return dict(hyp_per_1000=1000 * hl / max(len(hyp_words), 1), ref_per_1000=1000 * rl / max(len(ref_words), 1),
-                top=", ".join(f"{w} ({n})" for w, n in top))
+def adherence(rows):
+    """Nynorsk sets: % of output words that are valid Bokmål but not valid Nynorsk (Norsk Ordbank word lists)."""
+    nno, nob = wordforms("nno"), wordforms("nob")
+    if not nno or not nob:
+        return None
+
+    def rate(texts):
+        words = [w for t in texts for w in basic(t).split() if w.isalpha()]
+        bm_only = [w for w in words if w in nob and w not in nno]
+        return 100 * len(bm_only) / max(len(words), 1), Counter(bm_only).most_common(6)
+
+    h, top = rate(r.get("hyp") or "" for r in rows)
+    ref, _ = rate(r["ref"] for r in rows)
+    return dict(bokmaal_only_pct=h, in_references_pct=ref, top=", ".join(f"{w} ({n})" for w, n in top))
 
 
-def slices(rows):
-    df = utt_stats(rows, lenient, True)
+def head_to_head(ra, rb, style=None):
+    da, db = utt_stats(ra, "lenient", style), utt_stats(rb, "lenient", style)
+    m = da.merge(db, on=["id", "cluster"], suffixes=("_a", "_b"))
+    if m.empty:
+        return None
+    wins, ties, losses = (m.edits_a < m.edits_b).sum(), (m.edits_a == m.edits_b).sum(), (m.edits_a > m.edits_b).sum()
+    g = m.groupby("cluster")[["edits_a", "edits_b"]].sum()
+    err_a, err_b = m.edits_a > 0, m.edits_b > 0
+    oracle = np.minimum(m.edits_a, m.edits_b).sum() / m.ref_words_a.sum()
+    return dict(n=len(m), a_wins=int(wins), ties=int(ties), b_wins=int(losses),
+                speakers_a_better=int((g.edits_a < g.edits_b).sum()), speakers_b_better=int((g.edits_a > g.edits_b).sum()),
+                speakers=len(g), wer_a=100 * m.edits_a.sum() / m.ref_words_a.sum(),
+                wer_b=100 * m.edits_b.sum() / m.ref_words_a.sum(), oracle_wer=100 * oracle,
+                a_errors_also_b_pct=100 * (err_a & err_b).sum() / max(err_a.sum(), 1))
+
+
+def slices(rows, style=None):
+    df = utt_stats(rows, "lenient", style)
     if df.empty:
         return {}
     out = {}
-    bins = [(0, 2), (2, 5), (5, 10), (10, 20), (20, 999)]
-    for lo, hi in bins:
-        s = df[(df.duration >= lo) & (df.duration < hi)]
-        if len(s) >= 10:
-            out[f"{lo}-{hi if hi < 999 else '∞'} s"] = 100 * s.edits.sum() / s.ref_words.sum()
-    short = df[df.ref_words <= 2]
-    if len(short) >= 10:
-        out["≤2-word refs"] = 100 * short.edits.sum() / short.ref_words.sum()
-        rest = df[df.ref_words > 2]
-        out[">2-word refs"] = 100 * rest.edits.sum() / rest.ref_words.sum()
+
+    def add(name, sub, min_n=10):
+        if len(sub) >= min_n:
+            out[name] = 100 * corpus_wer(sub)
+
+    for lo, hi in [(0, 2), (2, 5), (5, 10), (10, 20), (20, 999)]:
+        add(f"{lo}-{hi if hi < 999 else '∞'} s", df[(df.duration >= lo) & (df.duration < hi)])
+    add("≤2-word refs", df[df.ref_words <= 2])
+    add(">2-word refs", df[df.ref_words > 2])
+    for key, prefix in (("overlap", "overlap="), ("dialect", "dialect="), ("mic", "mic="), ("source_type", "")):
+        vals = df.meta.map(lambda m: m.get(key))
+        if vals.notna().any() and vals.nunique() > 1:
+            for v in sorted(vals.dropna().unique(), key=str):
+                add(f"{prefix}{v}", df[vals == v])
     per = df.groupby("cluster").agg(e=("edits", "sum"), w=("ref_words", "sum"))
     per = per[per.w >= 30]
-    if len(per) >= 3 and rows[0]["source"].startswith("npsc"):
+    if len(per) >= 3 and not rows[0]["source"].startswith("fleurs"):
         v = 100 * per.e / per.w
         out["speakers (≥30 words)"] = len(per)
         out["per-speaker WER median [IQR]"] = f"{v.median():.1f} [{v.quantile(.25):.1f}–{v.quantile(.75):.1f}]"
-        out["per-speaker WER min–max"] = f"{v.min():.1f}–{v.max():.1f}"
     return out
 
 
-def examples(dataset, tag, k=20, seed=0):
-    data = {s: load(s, dataset, tag) for s in KEY_SYSTEMS}
+def examples(dataset, tag, k=15, seed=0):
+    data = {s: load(s, dataset, tag) for s in KEY_SYSTEMS + ["nordlyd-0.6b-ro"]}
     data = {s: {r["id"]: r for r in v} for s, v in data.items() if v}
     if len(data) < 2:
         return None
     ids = sorted(set.intersection(*[set(v) for v in data.values()]))
-    disagree = [i for i in ids if len({lenient(data[s][i].get("hyp") or "") for s in data}) > 1]
+    lang = next(iter(data.values()))[ids[0]]["lang"] if ids else None
+    disagree = [i for i in ids if len({pair("", data[s][i].get("hyp") or "", lang)[1] for s in data}) > 1]
     random.Random(seed).shuffle(disagree)
     rows = []
     for i in sorted(disagree[:k]):
-        any_row = next(iter(data.values()))[i]
-        rows.append({"id": i, "reference": any_row["ref"], **{s: data[s][i].get("hyp") or "" for s in data}})
+        rows.append({"id": i, "reference": next(iter(data.values()))[i]["ref"], **{s: data[s][i].get("hyp") or "" for s in data}})
     return pd.DataFrame(rows), len(disagree), len(ids)
 
 
-def annotation_sample(tag, n=100, seed=0):
-    out = []
-    for s in ANNOTATE:
-        pool = []
-        for d in ASR_SETS:
-            rows = load(s, d, tag)
-            if not rows:
-                continue
-            for r in rows:
-                if lenient(r.get("hyp") or "") != lenient(best_ref(r) or ""):
-                    pool.append(dict(system=s, dataset=d, id=r["id"], audio=r["audio"], reference=r["ref"],
-                                     reference_alt=" | ".join(r.get("refs_alt") or []), hypothesis=r.get("hyp") or ""))
-        random.Random(seed).shuffle(pool)
-        out += pool[:n]
-    df = pd.DataFrame(out)
-    if not df.empty:
-        df["category"] = ""   # recognition_error | valid_variant | number_or_abbreviation_format | disfluency | reference_error | other
-        df["notes"] = ""
-    return df
+def annotation_sheet(tag, n_utts=100, seed=0):
+    """Same utterances for every KEY system, sampled from headline sets where at least one system errs.
+    Hypotheses are shuffled and identified by a code; the key goes to a separate file."""
+    pool = []
+    for d in HEADLINE_SETS:
+        data = {s: load(s, d, tag) for s in KEY_SYSTEMS}
+        data = {s: {r["id"]: r for r in v} for s, v in data.items() if v}
+        if len(data) < 2:
+            continue
+        for i in sorted(set.intersection(*[set(v) for v in data.values()])):
+            r0 = next(iter(data.values()))[i]
+            hyps = {s: data[s][i].get("hyp") or "" for s in data}
+            if any(pair(r0["ref"], h, r0["lang"])[0] != pair(r0["ref"], h, r0["lang"])[1] for h in hyps.values()):
+                pool.append((d, r0, hyps))
+    rng = random.Random(seed)
+    rng.shuffle(pool)
+    sheet, key = [], []
+    for n, (d, r0, hyps) in enumerate(pool[:n_utts]):
+        systems = list(hyps)
+        rng.shuffle(systems)
+        for j, s in enumerate(systems):
+            code = f"U{n:03d}-{'ABC'[j]}"
+            sheet.append(dict(code=code, dataset=d, id=r0["id"], audio=r0["audio"], reference=r0["ref"],
+                              hypothesis=hyps[s], category="", notes=""))
+            key.append(dict(code=code, system=s))
+    return pd.DataFrame(sheet), pd.DataFrame(key)
+
+
+def cohen_kappa(x, y):
+    x, y = list(x), list(y)
+    labels = sorted(set(x) | set(y))
+    po = np.mean([a == b for a, b in zip(x, y)])
+    pe = sum((x.count(lab) / len(x)) * (y.count(lab) / len(y)) for lab in labels)
+    return (po - pe) / (1 - pe) if pe < 1 else 1.0
+
+
+def kappa(path_a, path_b):
+    a, b = pd.read_csv(path_a), pd.read_csv(path_b)
+    m = a.merge(b, on="code", suffixes=("_a", "_b"))
+    m = m[(m.category_a.fillna("") != "") & (m.category_b.fillna("") != "")]
+    print(f"{len(m)} rows labelled by both; Cohen's kappa = {cohen_kappa(m.category_a, m.category_b):.3f}")
+    key = pd.read_csv(RESULTS_DIR / "annotation" / "key.csv")
+    m = m.merge(key, on="code")
+    agreed = m[m.category_a == m.category_b]
+    print(pd.crosstab(agreed.system, agreed.category_a, normalize="index").round(2).to_markdown())
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--tag", default="")
+    p.add_argument("--kappa", nargs=2, metavar=("A_CSV", "B_CSV"))
     a = p.parse_args()
+    if a.kappa:
+        kappa(*a.kappa)
+        return
     systems = [s for s in SYSTEMS if any(load(s, d, a.tag) for d in ASR_SETS)]
-    md = ["# Analysis", "", "Batch-1 transformers outputs. See bench/analyze.py for definitions.", ""]
+    md = ["# Analysis", "", "Batch-1 transformers outputs; lenient scoring unless stated. See bench/analyze.py.", ""]
 
     md += ["## Error rate by word type (% of reference words of that type not recognised exactly)", "",
-           "number = digits or numeral words; name = capitalised mid-sentence in the reference; filler = eh/øh/mm…; "
-           "multi-reference basic scoring.", ""]
+           "number = digits or numeral words (lexicon); name = capitalised mid-sentence in the reference; "
+           "filler = eh/øh/ehm…; strict alignment so fillers are visible.", ""]
     subs_md = []
     for d in ASR_SETS:
-        rows_out = []
+        out = []
         for s in systems:
             rows = load(s, d, a.tag)
             if not rows:
                 continue
-            rates, subs = error_typology(rows)
-            rows_out.append({"system": s, **{k: f"{v[0]:.1f} (n={v[1]})" for k, v in sorted(rates.items())}})
-            top = ", ".join(f"{r}→{h} ({c})" for (r, h), c in subs.most_common(12))
-            subs_md.append(f"- **{s} / {d}**: {top}")
-        if rows_out:
-            md += [f"### {d}", "", pd.DataFrame(rows_out).fillna("").to_markdown(index=False), ""]
+            rates, subs = error_typology(rows, system_style(s) if any(r.get("ref_styles") for r in rows[:5]) else None)
+            out.append({"system": s, **{k: f"{v[0]:.1f} (n={v[1]})" for k, v in sorted(rates.items())}})
+            subs_md.append(f"- **{s} / {d}**: " + ", ".join(f"{r}→{h} ({c})" for (r, h), c in subs.most_common(10)))
+        if out:
+            md += [f"### {d}", "", pd.DataFrame(out).fillna("").to_markdown(index=False), ""]
     md += ["## Most frequent substitutions (reference→hypothesis)", ""] + subs_md + [""]
 
-    leak = []
-    for s in systems:
-        rows = load(s, "npsc_nn", a.tag)
-        if rows:
-            leak.append({"system": s, **nn_leakage(rows)})
-    if leak:
-        md += ["## Nynorsk adherence: Bokmål-only words in Nynorsk output (per 1000 words)", "",
-               f"Marker words: {', '.join(sorted(BOKMAAL_MARKERS))}. ref_per_1000 is the same rate in NPSC's "
-               "references (the baseline: what the speakers actually used).", "",
-               pd.DataFrame(leak).round(1).to_markdown(index=False), ""]
-
-    md += ["## Slices (lenient WER %)", ""]
-    for d in ASR_SETS:
+    for d in ("npsc_nn", "samtale_nn"):
         rows_out = []
         for s in systems:
             rows = load(s, d, a.tag)
-            if rows:
-                rows_out.append({"system": s, **slices(rows)})
+            res = adherence(rows) if rows else None
+            if res:
+                rows_out.append({"system": s, **res})
         if rows_out:
-            md += [f"### {d}", "", pd.DataFrame(rows_out).round(1).fillna("").to_markdown(index=False), ""]
+            md += [f"## Written-standard adherence on {d}: % of output words that are Bokmål-only", "",
+                   "Bokmål-only = in Norsk Ordbank's Bokmål word list but not in the Nynorsk one. in_references_pct "
+                   "is the same rate in the references (what the transcribers wrote).", "",
+                   pd.DataFrame(rows_out).round(2).to_markdown(index=False), ""]
+
+    md += ["## Head to head (lenient)", "",
+           "Utterance wins/ties/losses, speakers where each system has the lower WER, how many of A's erroneous "
+           "utterances B also gets wrong, and the oracle WER (the better of the two per utterance).", ""]
+    h2h = []
+    for x, y in PAIRS:
+        for d in ASR_SETS:
+            ra, rb = load(x, d, a.tag), load(y, d, a.tag)
+            if ra and rb:
+                st = system_style(x) if any(r.get("ref_styles") for r in ra[:5]) else None
+                res = head_to_head(ra, rb, st)
+                if res:
+                    h2h.append({"A": x, "B": y, "dataset": d, **res})
+    if h2h:
+        md += [pd.DataFrame(h2h).round(2).to_markdown(index=False), ""]
+
+    md += ["## Slices (lenient WER %)", ""]
+    for d in ASR_SETS:
+        out = []
+        for s in systems:
+            rows = load(s, d, a.tag)
+            if rows:
+                out.append({"system": s, **slices(rows, system_style(s) if any(r.get("ref_styles") for r in rows[:5]) else None)})
+        if out:
+            md += [f"### {d}", "", pd.DataFrame(out).round(1).fillna("").to_markdown(index=False), ""]
 
     md += ["## Examples where the families disagree (seeded random sample)", ""]
-    for d in ASR_SETS:
+    for d in HEADLINE_SETS + ["npsc_nb", "npsc_nn"]:
         ex = examples(d, a.tag)
         if ex is not None:
             df, n_dis, n_all = ex
-            md += [f"### {d}: {n_dis} of {n_all} utterances differ after lenient normalisation; 20 shown", "",
+            md += [f"### {d}: {n_dis} of {n_all} utterances differ after lenient normalisation; 15 shown", "",
                    df.to_markdown(index=False), ""]
 
-    (RESULTS_DIR / f"analysis{'_' + a.tag if a.tag else ''}.md").write_text("\n".join(md))
-    ann = annotation_sample(a.tag)
-    if not ann.empty:
-        (RESULTS_DIR / "annotation").mkdir(parents=True, exist_ok=True)
-        ann.to_csv(RESULTS_DIR / "annotation" / f"to_annotate{'_' + a.tag if a.tag else ''}.csv", index=False)
-    print("\n".join(md))
-    print(f"\nannotation sample: {len(ann)} rows")
+    sfx = f"_{a.tag}" if a.tag else ""
+    (RESULTS_DIR / f"analysis{sfx}.md").write_text("\n".join(md))
+    sheet, key = annotation_sheet(a.tag)
+    if not sheet.empty:
+        ann = RESULTS_DIR / "annotation"
+        ann.mkdir(parents=True, exist_ok=True)
+        sheet.to_csv(ann / f"to_annotate{sfx}.csv", index=False)
+        key.to_csv(ann / f"key{sfx}.csv", index=False)
+        (ann / "README.md").write_text(
+            "# Blinded error annotation\n\nCopy `to_annotate.csv` to `annotator_A.csv` and `annotator_B.csv`; two people "
+            "label each row independently without looking at `key.csv` (which maps codes to systems). Listen to the "
+            "audio (data/<audio>) when in doubt.\n\ncategory: " + " | ".join(CATEGORIES) +
+            "\n\nThen: `uv run python -m bench.analyze --kappa results/annotation/annotator_A.csv "
+            "results/annotation/annotator_B.csv` (Cohen's kappa + categories per system, on agreed rows).\n")
+    print("\n".join(md[:60]))
+    print(f"\nannotation sheet: {len(sheet)} rows")
 
 
 if __name__ == "__main__":

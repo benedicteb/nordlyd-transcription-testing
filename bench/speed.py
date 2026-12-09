@@ -3,14 +3,19 @@
 Long clips are concatenations of FLEURS test clips (0.3 s silence between them), so each has a reference.
 Every target length gets several different concatenations (--variants) and each clip never exceeds its target
 (so the "30 s" clip fits in one Whisper window). Points are labelled by actual duration.
+The clips switch reader every ~10 s, so they test length, not realistic long recordings.
 Long-form strategies differ by family and are each the authors' recommended one: Nordlyd decodes up to
-20 min in one pass (NB's helper); base Qwen3-ASR uses qwen_asr's own chunking; Whisper in transformers uses
-chunk_length_s=28 with timestamps (NB-Whisper card); Whisper in CTranslate2 uses faster-whisper's sequential
-long-form decoding.
+20 min in one pass (NB's helper; same on vLLM); base Qwen3-ASR decodes in one pass below 1200 s; Whisper in
+transformers uses chunk_length_s=28 with timestamps, chunks batched by 8 (NB-Whisper card); Whisper in
+CTranslate2 uses faster-whisper's sequential long-form decoding.
+Memory: clips run shortest first after a warm-up on the shortest clip, so caching allocators reflect the current
+length. nvml_peak_used_mb (whole device, all engines) is the comparable number; torch_peak_alloc_mb only
+covers PyTorch (transformers).
 
   uv run python -m bench.speed                                   # defaults below, resumable
   uv run python -m bench.speed --systems nordlyd-1.7b-ro --lengths 5 30 --reps 1 --variants 1
   uv run python -m bench.speed --backend ct2 --systems nb-whisper-large whisper-large-v3-turbo
+  uv run python -m bench.speed --backend vllm --systems nordlyd-1.7b-ro      # one process per vLLM model
 Exit code is non-zero if any system/length failed (OOM is recorded, not a failure).
 """
 from __future__ import annotations
@@ -87,7 +92,7 @@ def done_keys(path):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--systems", nargs="+", default=DEFAULT_SYSTEMS, choices=list(SYSTEMS))
-    p.add_argument("--backend", choices=["transformers", "ct2"], default="transformers")
+    p.add_argument("--backend", choices=["transformers", "ct2", "vllm"], default="transformers")
     p.add_argument("--lengths", nargs="+", type=int, default=DEFAULT_LENGTHS)
     p.add_argument("--variants", type=int, default=3, help="different concatenations per length")
     p.add_argument("--reps", type=int, default=3, help="timed repetitions per clip (median reported)")
@@ -107,7 +112,8 @@ def main():
         if a.backend not in BACKENDS[SYSTEMS[system]["kind"]]:
             print(f"skip {system}: backend {a.backend} not available")
             continue
-        todo = [c for c in clips if (system, a.backend, c["target_s"], c["variant"]) not in done]
+        todo = sorted((c for c in clips if (system, a.backend, c["target_s"], c["variant"]) not in done),
+                      key=lambda c: c["duration"])
         if not todo:
             print(f"skip {system} ({a.backend}): all clips done")
             continue
@@ -118,8 +124,7 @@ def main():
             model = load_system(system, backend=a.backend, device=a.device, dtype=a.dtype)
             load_s = time.perf_counter() - t0
             base_alloc = torch.cuda.memory_allocated() / 2**20 if torch.cuda.is_available() else None
-            model.transcribe([clips[0]["audio"]], "nob")  # warm-up: short and long shapes
-            model.transcribe([max(clips, key=lambda c: c["duration"])["audio"]], "nob")
+            model.transcribe([min(clips, key=lambda c: c["duration"])["audio"]], "nob")  # warm-up (shortest only)
             for c in todo:
                 lats, res = [], None
                 if torch.cuda.is_available():
@@ -141,7 +146,7 @@ def main():
                                truncated=res["truncated"], wer=wer(c["ref"], res["text"]), hyp=res["text"],
                                weights_mb=base_alloc,
                                torch_peak_alloc_mb=(torch.cuda.max_memory_allocated() / 2**20
-                                                    if torch.cuda.is_available() and a.backend != "ct2" else None),
+                                                    if torch.cuda.is_available() and a.backend == "transformers" else None),
                                nvml_peak_used_mb=v.peak_mb or None, load_s=load_s)
                     print(f"  {c['duration']:6.1f}s v{c['variant']}  lat {rec['lat_med_s']:7.2f}s  RTF {rec['rtf']:.4f}  "
                           f"WER {rec['wer']:5.1f}  peak {rec['torch_peak_alloc_mb'] or rec['nvml_peak_used_mb'] or 0:7.0f} MB"

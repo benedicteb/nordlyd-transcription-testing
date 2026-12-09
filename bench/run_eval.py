@@ -4,6 +4,8 @@
   uv run python -m bench.run_eval --systems nordlyd-1.7b-ro --datasets fleurs_nb --limit 20
   uv run python -m bench.run_eval --systems nordlyd-1.7b-ro --backend vllm   # whole set in one call
   uv run python -m bench.run_eval --systems nb-whisper-large --backend ct2    # CTranslate2 engine
+  uv run python -m bench.run_eval --systems nordlyd-1.7b-ro --datasets npsc_nb --keywords-field keywords
+      # keyword/context prompting from the manifest (NPSC: the meeting's speaker names; or keywords_distractor)
 
 Each system runs on the sets listed in its spec (bench/common.py); --datasets narrows that.
 Batch size 1 (default) gives per-utterance latency (`latency_s`). With --batch-size N, rows carry the
@@ -37,12 +39,16 @@ def _read(path):
     return audio
 
 
-def out_name(system, dataset, backend, batch_size, tag):
+KW_SUFFIX = {"keywords": "kw", "keywords_distractor": "kwdistractor"}
+
+
+def out_name(system, dataset, backend, batch_size, tag, keywords_field=None):
     return (f"{system}__{dataset}__{backend}" + (f"_bs{batch_size}" if batch_size != 1 else "")
+            + (f"_{KW_SUFFIX[keywords_field]}" if keywords_field else "")
             + (f"__{tag}" if tag else "") + ".jsonl")
 
 
-def run_one(model, system, dataset, backend, batch_size, limit, out_path, load_s, vram_load_mb):
+def run_one(model, system, dataset, backend, batch_size, limit, out_path, load_s, vram_load_mb, keywords_field=None):
     import torch
 
     rows = load_manifest(dataset, limit)
@@ -70,8 +76,9 @@ def run_one(model, system, dataset, backend, batch_size, limit, out_path, load_s
         else:
             for i in range(0, len(rows), batch_size):
                 chunk_rows, chunk_audio = rows[i:i + batch_size], audios[i:i + batch_size]
+                kw = chunk_rows[0].get(keywords_field, "") if keywords_field else ""
                 _sync(); t0 = time.perf_counter()
-                outs = model.transcribe(chunk_audio, lang)
+                outs = model.transcribe(chunk_audio, lang, keywords=kw) if kw else model.transcribe(chunk_audio, lang)
                 _sync(); dt = time.perf_counter() - t0
                 for r, o in zip(chunk_rows, outs):
                     timing = (dict(latency_s=dt, amortized_latency_s=None) if batch_size == 1
@@ -89,7 +96,7 @@ def run_one(model, system, dataset, backend, batch_size, limit, out_path, load_s
     audio_s = sum(r["duration"] for r in rows)
     torch_peak = (torch.cuda.max_memory_allocated() / 2**20) if torch.cuda.is_available() else None
     meta = dict(system=system, spec=SYSTEMS[system], model_repo=MODELS[SYSTEMS[system]["model"]],
-                dataset=dataset, backend=backend, batch_size=batch_size, n=len(rows), audio_s=audio_s,
+                dataset=dataset, backend=backend, batch_size=batch_size, keywords_field=keywords_field, n=len(rows), audio_s=audio_s,
                 wall_s=wall, rtfx=audio_s / wall, load_s=load_s,
                 # vLLM runs its engine in a separate process: torch's counter in this process means nothing,
                 # and NVML shows the pre-allocated pool (gpu_memory_utilization), i.e. reserved, not used.
@@ -114,11 +121,15 @@ def main():
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--dtype", default=None, help="default: per family (Nordlyd/Qwen bf16, Whisper fp16; CPU fp32)")
+    p.add_argument("--keywords-field", choices=list(KW_SUFFIX), default=None,
+                   help="prompt each clip with this manifest field (batch size 1 only)")
     p.add_argument("--tag", default="", help="suffix for output names, e.g. 'smoke'")
     p.add_argument("--overwrite", action="store_true")
     a = p.parse_args()
 
     import torch
+    if a.keywords_field and (a.batch_size != 1 or a.backend == "vllm"):
+        raise SystemExit("--keywords-field needs --batch-size 1 and a non-vLLM backend (keywords differ per clip)")
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     failures = []
     for system in a.systems:
@@ -126,7 +137,12 @@ def main():
             print(f"skip {system}: backend {a.backend} not available for it")
             continue
         sets = a.force_datasets or [d for d in system_datasets(system) if a.datasets is None or d in a.datasets]
-        todo = [d for d in sets if a.overwrite or not (RAW_DIR / out_name(system, d, a.backend, a.batch_size, a.tag)).exists()]
+        from bench.common import DATA_DIR
+        missing = [d for d in sets if not (DATA_DIR / d / "manifest.jsonl").exists()]
+        if missing:
+            print(f"  {system}: no data for {', '.join(missing)} (run `python -m bench.data`); skipping those")
+            sets = [d for d in sets if d not in missing]
+        todo = [d for d in sets if a.overwrite or not (RAW_DIR / out_name(system, d, a.backend, a.batch_size, a.tag, a.keywords_field)).exists()]
         if not todo:
             print(f"skip {system}: nothing to do ({'outputs exist' if sets else 'no matching datasets'})")
             continue
@@ -140,7 +156,8 @@ def main():
             for d in todo:
                 try:
                     run_one(model, system, d, a.backend, a.batch_size, a.limit,
-                            RAW_DIR / out_name(system, d, a.backend, a.batch_size, a.tag), load_s, v.peak_mb or None)
+                            RAW_DIR / out_name(system, d, a.backend, a.batch_size, a.tag, a.keywords_field),
+                            load_s, v.peak_mb or None, a.keywords_field)
                 except Exception:
                     traceback.print_exc()
                     failures.append(f"{system}/{d}")

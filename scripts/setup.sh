@@ -39,7 +39,7 @@ print(f"torch {torch.__version__} (CUDA {torch.version.cuda}) -> {p.name}, {p.to
       f"bf16={torch.cuda.is_bf16_supported()}")
 PY
 
-say "Datasets (FLEURS nb test, NPSC test nb/nn) -> data/"
+say "Datasets -> data/ (FLEURS, NPSC, NB Samtale, NST, Norsk Ordbank; MUSAN from data/musan.tar.gz if present, see README)"
 uv run python -m bench.data
 
 say "Model snapshots (~37 GB into \${HF_HOME:-~/.cache/huggingface}) + CTranslate2 conversions (~11 GB)"

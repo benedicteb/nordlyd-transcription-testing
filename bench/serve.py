@@ -124,10 +124,11 @@ def create_app(cache: ModelCache):
                     model, load_s = cache.get(name)
                     if load_s is not None:
                         res["load_s"] = round(load_s, 2)
-                    kw = keywords if spec["kind"] == "nordlyd" else ""
+                    # Nordlyd: keywords as system text; Whisper (transformers): as its previous-text prompt
+                    kw = keywords if spec["kind"] in ("nordlyd", "whisper") else ""
                     notes = []
                     if keywords and not kw:
-                        notes.append("keywords ignored (Nordlyd only)")
+                        notes.append("keywords ignored for this system")
                     if lang == "eng" and spec["kind"] == "whisper":
                         notes.append("Whisper task=translate; NB-Whisper and turbo models may answer in Norwegian")
                     if notes:

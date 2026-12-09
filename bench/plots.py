@@ -29,8 +29,11 @@ ORDER = ["nordlyd-1.7b-ro", "nordlyd-1.7b-ro-beam5", "nordlyd-1.7b-vb", "nordlyd
 # within a family, line style separates sizes on line charts (largest = solid)
 DASHES = ["-", (0, (5, 2)), (0, (2, 2)), (0, (6, 2, 1, 2)), (0, (1, 1)), (0, (8, 3))]
 SHORT = {"nb-whisper-large-distil-turbo-beta": "nb-whisper-turbo", "nb-whisper-large-verbatim": "nb-whisper-large-vb"}
-DATASET_LABEL = {"fleurs_nb": "FLEURS (Bokmål, read)", "npsc_nb": "NPSC (Bokmål, parliament)",
-                 "npsc_nn": "NPSC (Nynorsk, parliament)"}
+DATASET_LABEL = {"fleurs_nb": "FLEURS (Bokmål, read)", "samtale_nb": "NB Samtale (Bokmål, spontaneous)",
+                 "samtale_nn": "NB Samtale (Nynorsk, spontaneous)", "npsc_nb": "NPSC (Bokmål, parliament)",
+                 "npsc_nn": "NPSC (Nynorsk, parliament)", "nst": "NST (Bokmål, read, close/distant mic)"}
+HEADLINE = ["fleurs_nb", "samtale_nb", "samtale_nn"]
+SECONDARY = ["npsc_nb", "npsc_nn", "nst"]
 
 
 def ordered(present) -> list[str]:
@@ -94,9 +97,10 @@ def save(fig, name):
     print("wrote", FIG / f"{name}.png")
 
 
-def wer_panels(df):
+def wer_panels(df, sets=HEADLINE, name="wer_headline", subtitle="headline sets"):
     tf = df[(df.backend == "transformers") & (df.tag.fillna("") == "")]
-    datasets = [d for d in DATASET_LABEL if d in set(tf.dataset)]
+    datasets = [d for d in sets if d in set(tf.dataset)]
+    tf = tf[tf.dataset.isin(datasets)]
     systems = ordered(tf.system)
     if not datasets or not systems:
         return
@@ -121,14 +125,16 @@ def wer_panels(df):
     axes[0][0].set_yticks(range(len(systems)), [short(s) for s in systems], fontsize=9, color=TEXT)
     axes[0][0].invert_yaxis()
     from matplotlib.patches import Patch
-    handles = [Patch(color=c, label=FAMILY_LABEL[f]) for f, c in FAMILY_COLOR.items()] + \
+    present = {family(x) for x in systems}
+    handles = [Patch(color=c, label=FAMILY_LABEL[f]) for f, c in FAMILY_COLOR.items() if f in present] + \
         [Patch(facecolor="white", edgecolor=TEXT2, hatch="////", label="verbatim mode")]
     fig.legend(handles=handles, loc="lower left", ncol=3, frameon=False, fontsize=9, labelcolor=TEXT,
-               bbox_to_anchor=(0.01, -0.06))
-    fig.suptitle("Word error rate by test set (lenient multi-reference scoring, batch 1, 95% cluster-bootstrap CI)",
+               bbox_to_anchor=(0.01, -0.16))
+    fig.suptitle(f"Word error rate, {subtitle} (lenient scoring, each system vs its own transcription style, "
+                 "95% cluster-bootstrap CI)",
                  x=0.01, ha="left", fontsize=11, color=TEXT)
     fig.tight_layout()
-    save(fig, "wer_by_dataset")
+    save(fig, name)
 
 
 def line_chart(sp, y, ylabel, title, name, logy=False):
@@ -175,7 +181,7 @@ def speed_charts():
     if "backend" not in sp:
         sp["backend"] = "transformers"
     sp["backend"] = sp.backend.fillna("transformers")
-    sp["peak_gb"] = sp.torch_peak_alloc_mb.fillna(sp.nvml_peak_used_mb) / 1024
+    sp["peak_gb"] = sp.nvml_peak_used_mb / 1024   # same metric for every engine (whole-device usage)
     # one point per (system, engine, target length): mean over the concatenation variants
     sp = (sp.groupby(["system", "backend", "target_s"], as_index=False)
           .agg(duration=("duration", "mean"), lat_med_s=("lat_med_s", "median"), wer=("wer", "mean"),
@@ -186,15 +192,17 @@ def speed_charts():
                "latency_vs_length", logy=True)
     line_chart(sp, "wer", "WER % (lenient, mean of 3 concatenations)",
                "Long-form accuracy: concatenated FLEURS clips", "longform_wer")
-    line_chart(sp, "peak_gb", "peak GPU memory, GiB (torch peak; NVML for CTranslate2)",
-               "Peak GPU memory vs audio length (batch 1)", "vram_vs_length")
+    line_chart(sp, "peak_gb", "peak GPU memory in use, GiB (NVML, whole device)",
+               "Peak GPU memory vs audio length (batch 1; vLLM = its reserved pool)", "vram_vs_length")
 
 
 def throughput_charts(df):
     fl = df[(df.dataset == "fleurs_nb") & (df.tag.fillna("") == "")].copy()
     if fl.empty or fl.rtfx.isna().all():
         return
+    fl = fl[~fl.backend.str.contains("kw")]
     fl["bs"] = fl.backend.str.extract(r"_bs(\d+)").astype(float).fillna(1)
+    fl.loc[fl.backend == "vllm", "bs"] = 32.0   # vLLM: continuous batching with max_num_seqs=32
     fl["engine"] = fl.backend.str.replace(r"_bs\d+", "", regex=True)
     lines = fl[fl.engine.isin(["transformers", "ct2"])].copy()
     lines["label"] = lines.system + lines.engine.map(lambda e: "" if e == "transformers" else " (ct2)")
@@ -217,7 +225,8 @@ def throughput_charts(df):
                     fontsize=8.5, color=TEXT)
     ax.set_xscale("log", base=2)
     end_labels(ax, tp_labels)
-    ax.set_xlabel("batch size (log2); vLLM plotted at its request count. Dotted = CTranslate2", fontsize=9, color=TEXT2)
+    ax.set_xlabel("batch size (log2). Dotted = CTranslate2. Diamonds = vLLM (continuous batching, max 32 in flight)",
+                  fontsize=9, color=TEXT2)
     ax.set_ylabel("throughput, seconds of audio per second (RTFx)", fontsize=9, color=TEXT2)
     ax.set_title("Throughput on FLEURS test (74.8 min audio), RTX 4090", fontsize=11, color=TEXT, loc="left")
     ax.legend(frameon=False, fontsize=8, labelcolor=TEXT, loc="upper left")
@@ -232,7 +241,7 @@ def tradeoff(df, x, xlabel, title, name):
     tf = tf[~tf.system.map(is_verbatim) & ~tf.system.str.contains("beam")]
     tf["params_m"] = tf.system.map(lambda s: PARAMS_M.get(SYSTEMS.get(s, {}).get("model")))
     tf = tf.dropna(subset=[x])
-    datasets = [d for d in DATASET_LABEL if d in set(tf.dataset)]
+    datasets = [d for d in HEADLINE if d in set(tf.dataset)]
     if not datasets or tf.empty:
         return
     fig, axes = plt.subplots(1, len(datasets), figsize=(4.4 * len(datasets), 4), squeeze=False)
@@ -293,6 +302,42 @@ def bar_chart(df, value, lo, hi, xlabel, title, name, note=""):
     save(fig, name)
 
 
+def robustness_chart():
+    path = RESULTS_DIR / "robustness.csv"
+    if not path.exists() or path.stat().st_size < 10:
+        return
+    rob = pd.read_csv(path)
+    if rob.empty or "noise" not in rob:
+        return
+    noises = [n for n in ("music", "noise", "babble") if n in set(rob.noise)]
+    fig, axes = plt.subplots(1, len(noises), figsize=(4.4 * len(noises), 4), sharey=True, squeeze=False)
+    systems = ordered(rob.system)
+    for ax, noise in zip(axes[0], noises):
+        style_axes(ax)
+        labels = []
+        for s in systems:
+            g = rob[(rob.system == s) & (rob.noise == noise)].sort_values("snr_db", ascending=False)
+            clean = rob[(rob.system == s) & (rob.noise == "clean")]
+            if g.empty:
+                continue
+            xs = ([30] if not clean.empty else []) + list(g.snr_db)
+            ys = (list(clean.wer) if not clean.empty else []) + list(g.wer)
+            ax.plot(xs, ys, color=color(s), linewidth=2, linestyle=dash(s, systems), marker="o", markersize=6,
+                    markeredgecolor=SURFACE, markeredgewidth=1.5, label=short(s))
+            labels.append((xs[-1], ys[-1], short(s)))
+        ax.set_xticks([30, 20, 10, 5, 0], ["clean", "20", "10", "5", "0"])
+        ax.invert_xaxis()
+        ax.set_xlabel("SNR, dB (lower = louder interference)", fontsize=9, color=TEXT2)
+        ax.set_title({"music": "MUSAN music", "noise": "MUSAN noise", "babble": "English babble (3 voices)"}[noise],
+                     fontsize=10, color=TEXT, loc="left")
+        end_labels(ax, labels)
+    axes[0][0].set_ylabel("WER % (lenient)", fontsize=9, color=TEXT2)
+    axes[0][0].legend(frameon=False, fontsize=8, labelcolor=TEXT, loc="upper left")
+    fig.suptitle("Robustness: 120 FLEURS sentences with interference", x=0.01, ha="left", fontsize=11, color=TEXT)
+    fig.tight_layout()
+    save(fig, "robustness_snr")
+
+
 def main():
     csv = RESULTS_DIR / "summary.csv"
     if csv.exists():
@@ -307,15 +352,18 @@ def main():
         if not pr.empty:
             bar_chart(pr, "clips_with_output_pct", None, None, "% of non-speech clips with any output (lower is better)",
                       "Hallucination on silence and noise (96 synthetic clips)", "hallucination_noise_probe")
-        df = df[df.dataset.isin(["fleurs_nb", "npsc_nb", "npsc_nn"])].copy()
-        # headline accuracy = lenient multi-reference scoring (see score.py)
+        df = df[df.base_dataset.isin(HEADLINE + SECONDARY) & df.matched_style.fillna(True).astype(bool)].copy()
+        df["dataset"] = df.base_dataset   # each system against its own style (orthographic / verbatim)
+        # headline accuracy = lenient scoring (see score.py)
         df["wer"], df["wer_lo"], df["wer_hi"] = df.wer_lenient, df.wer_lenient_lo, df.wer_lenient_hi
         wer_panels(df)
+        wer_panels(df, SECONDARY, "wer_secondary", "in-domain (NPSC, plausibly seen in training) and NST anchor")
         tradeoff(df, "params_m", "parameters, millions (log scale)",
                  "Accuracy vs model size (reading-optimised / default modes)", "wer_vs_size")
         tradeoff(df, "lat_med_ms", "median latency per clip, ms (log scale, RTX 4090, batch 1)",
                  "Accuracy vs speed", "wer_vs_latency")
         throughput_charts(df)
+    robustness_chart()
     speed_charts()
 
 
