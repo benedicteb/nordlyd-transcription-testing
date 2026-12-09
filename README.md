@@ -2,29 +2,32 @@
 
 A reproducible benchmark of the National Library of Norway's **Nordlyd** speech-recognition preview
 (December 2026: [collection](https://huggingface.co/collections/NbAiLab/nordlyd-preview-6afecc1e6e70faaa65b7dfe1))
-against **NB-Whisper** (every size) and the original multilingual **OpenAI Whisper**, on one consumer GPU.
-Two questions:
+against **NB-Whisper** (every size), the original multilingual **OpenAI Whisper**, and **Qwen3-ASR**, the base
+model Nordlyd is fine-tuned from, on one consumer GPU. Questions:
 
-1. **Accuracy:** how do Nordlyd 1.7B / 0.6B compare with NB-Whisper and OpenAI Whisper on public
-   Norwegian test sets, and how does that hold up against model size?
-2. **Speed & VRAM:** what does it cost to run on a 4090: latency, real-time factor, throughput with batching
-   and vLLM, and memory, from 5-second clips to 9-minute recordings?
+1. **Accuracy:** how do Nordlyd 1.7B / 0.6B compare with NB-Whisper and OpenAI Whisper on public Norwegian test
+   sets (Bokmål and Nynorsk), at matched model size, and how much of the difference is NB's data and training
+   recipe rather than the architecture (base Qwen3-ASR control)?
+2. **Behaviour:** where do the families differ (numbers, names, fillers, Nynorsk written-standard adherence,
+   hallucination on silence and noise, translation of Norwegian speech to English)?
+3. **Cost:** latency, throughput and memory on a 4090, each family on a plain engine (🤗 transformers) and on an
+   optimised one (vLLM for Nordlyd, CTranslate2/faster-whisper for Whisper), from 5-second clips to 9 minutes.
 
 ## Quick start (on the GPU node)
 
 ```bash
 git clone <this repo> nordlyd-bench && cd nordlyd-bench
-./scripts/setup.sh              # checks driver, uv sync (+vLLM), downloads data + ~30 GB of models
-./scripts/run_all.sh smoke      # ~10 min: every code path (batching, vLLM, speed) on a few clips
-./scripts/run_all.sh            # everything (est. 3-4 h): eval throughput vllm speed report
+./scripts/setup.sh              # checks driver, uv sync (+vLLM), downloads data + ~37 GB of models
+./scripts/run_all.sh smoke      # ~15 min: every code path (engines, batching, beams, speed) on a few clips
+./scripts/run_all.sh            # everything (est. 5-6 h): eval ct2 throughput vllm speed report
 git add results && git commit -m "4090 results" && git push
 ```
 
 Requirements: x86_64 Linux, NVIDIA driver ≥ 570, [`uv`](https://docs.astral.sh/uv/) (`sudo pacman -S uv` on Arch),
-`gcc` for vLLM (`base-devel`), ~45 GB disk (models ~30 GB, env ~10 GB with vLLM, data 0.5 GB).
-No system CUDA toolkit and no Hugging Face login are needed: every model and dataset is public.
-Phases are resumable: existing outputs are skipped, so re-run after a crash. Run one phase with
-`./scripts/run_all.sh eval`, or call the modules directly (all take `--help`).
+`gcc` for vLLM (`base-devel`), ~60 GB disk (models ~37 GB, CTranslate2 conversions ~11 GB in
+`~/.cache/nordlyd-bench/ct2`, env ~10 GB, data ~1 GB). No system CUDA toolkit and no Hugging Face login are needed:
+every model and dataset is public. Phases are resumable: existing outputs are skipped, so re-run after a crash.
+Run one phase with `./scripts/run_all.sh eval`, or call the modules directly (all take `--help`).
 
 ## Try the models with your microphone
 
@@ -137,66 +140,96 @@ memory (`--max-loaded`) and evicts the least recently used.
 
 | Phase | Command | Output |
 |---|---|---|
-| `eval` | `python -m bench.run_eval` | 13 systems × 3 test sets, greedy, batch 1: hypotheses + per-clip latency in `results/raw/` |
-| `throughput` | `run_eval --batch-size {4,8,16,32} --datasets fleurs_nb` | RTFx and VRAM vs batch size (length-sorted batches) |
-| `vllm` | `run_eval --backend vllm` | Nordlyd through vLLM offline engine, all clips in one call; also a parity check against transformers |
-| `speed` | `python -m bench.speed` | latency, RTF, peak VRAM and long-form WER at 5 s … 9 min (concatenated FLEURS) → `results/speed.jsonl` |
-| `report` | `bench.score`, `bench.plots` | `results/summary.md/.csv`, `results/comparisons.txt`, `results/figures/*.png` |
+| `eval` | `python -m bench.run_eval` | every system on its sets (below), batch 1, transformers: hypotheses + per-clip latency in `results/raw/` |
+| `ct2` | `run_eval --backend ct2` | Whisper models on CTranslate2 (faster-whisper's engine): parity with transformers + latency |
+| `throughput` | `run_eval --batch-size {4,8,16,32} --datasets fleurs_nb` | throughput (RTFx) and memory vs batch size, transformers and CTranslate2 (length-sorted batches) |
+| `vllm` | `run_eval --backend vllm` | Nordlyd on vLLM, all clips in one call (continuous batching) |
+| `speed` | `python -m bench.speed` | latency, RTF, peak memory and long-form WER, 5 s … 9 min, 3 concatenations per length → `results/speed.jsonl` |
+| `report` | `bench.score`, `bench.analyze`, `bench.plots` | `results/summary.md`, `comparisons.md`, `analysis.md`, `annotation/to_annotate.csv`, `figures/` |
 
-**Systems** (`bench/common.py`, revisions pinned):
+**Systems** (`bench/common.py`; revisions pinned; greedy unless named `-beam5`):
 
-| name | model | mode |
-|---|---|---|
-| `nordlyd-1.7b-ro` / `-vb` | `NbAiLab/nordlyd-asr-qwen17B-dec26preview` | reading-optimised (default) / `<verbatim>` |
-| `nordlyd-0.6b-ro` / `-vb` | `NbAiLab/nordlyd-asr-qwen06B-dec26preview` | same |
-| `nb-whisper-large` | `NbAiLab/nb-whisper-large` | default |
-| `nb-whisper-large-verbatim` | `NbAiLab/nb-whisper-large-verbatim` | verbatim fine-tune |
-| `nb-whisper-large-distil-turbo-beta` | `NbAiLab/nb-whisper-large-distil-turbo-beta` | default; Bokmål-only, so not run on `npsc_nn` |
-| `nb-whisper-{medium,small,base,tiny}` | `NbAiLab/nb-whisper-*` | default |
-| `whisper-large-v3` | `openai/whisper-large-v3` | original multilingual Whisper |
-| `whisper-large-v3-turbo` | `openai/whisper-large-v3-turbo` | same, 4-layer decoder |
-
-Parameter counts used for the size plots are in `PARAMS_M` (`bench/common.py`).
-
-**Test sets** (`bench/data.py`):
-
-| set | what | n | why |
+| name | model | mode | sets |
 |---|---|---|---|
-| `fleurs_nb` | Google FLEURS `nb_no` test, read Wikipedia sentences | 357 (75 min) | independent of NB; clean read speech; punctuated references |
-| `npsc_nb` | NPSC test split, Bokmål sentences (seeded sample) | 600 | parliament speech, verbatim references with disfluencies |
-| `npsc_nn` | NPSC test split, Nynorsk sentences | 600 of 795 | Nynorsk parliament speech |
+| `nordlyd-1.7b-ro` / `-vb` | `NbAiLab/nordlyd-asr-qwen17B-dec26preview` | reading-optimised (default) / `<verbatim>` | ASR, probe¹, translation¹ |
+| `nordlyd-0.6b-ro` / `-vb` | `NbAiLab/nordlyd-asr-qwen06B-dec26preview` | same | same |
+| `nordlyd-1.7b-ro-beam5` | same as 1.7B | beam 5 | ASR |
+| `qwen3-asr-1.7b`, `-0.6b` | `Qwen/Qwen3-ASR-1.7B`, `-0.6B` (Nordlyd's base) | `qwen_asr.transcribe`, language auto-detected² | ASR, probe |
+| `nb-whisper-large` | `NbAiLab/nb-whisper-large` | default | ASR, probe, translation |
+| `nb-whisper-large-beam5` | same | beam 5 (the NB card's recommendation) | ASR |
+| `nb-whisper-large-verbatim` | `NbAiLab/nb-whisper-large-verbatim` | verbatim fine-tune | ASR |
+| `nb-whisper-large-distil-turbo-beta` | `NbAiLab/nb-whisper-large-distil-turbo-beta` | Bokmål-only, so no Nynorsk | FLEURS, NPSC nb, probe |
+| `nb-whisper-medium` | `NbAiLab/nb-whisper-medium` | default | ASR, probe |
+| `nb-whisper-{small,base,tiny}` | `NbAiLab/nb-whisper-*` | default | FLEURS only (size curve) |
+| `whisper-large-v3` / `-beam5` | `openai/whisper-large-v3` | original multilingual Whisper | ASR, probe, translation / ASR |
+| `whisper-large-v3-turbo` | `openai/whisper-large-v3-turbo` | 4-layer decoder | ASR, probe, translation |
 
-NPSC sentences containing `<qq>` (unintelligible) or shorter than 1 s / longer than 30 s are dropped.
+¹ `-ro` only. ² Norwegian is not in Qwen3-ASR's supported-language list, so it cannot be forced; the detected
+language is recorded. Parameter counts for the size plots are in `PARAMS_M` (`bench/common.py`).
+
+**Test sets** (`bench/data.py`; revisions in `data/REVISIONS.json` and every result's metadata):
+
+| set | what | n | notes |
+|---|---|---|---|
+| `fleurs_nb` | Google FLEURS `nb_no` test: read Wikipedia sentences, punctuated references | 357 clips of 247 sentences (75 min) | CC BY 4.0. Each sentence read by 1–3 speakers; 329/357 clips are female voices |
+| `fleurs_nb2en` | same audio, English reference = FLEURS `en_us` text of the same sentence id | 357 | speech translation |
+| `npsc_nb` | NPSC test split, Bokmål sentences, seeded sample | 1000 from 78 speakers (120 min) | CC0. Verbatim references, plus NPSC's normalised reference (digits, abbreviations) |
+| `npsc_nn` | NPSC test split, Nynorsk sentences, all usable | 791 from 13 speakers (76 min) | two speakers give over half the sentences; ~20% are ≤2 words, mostly names |
+| `noise_probe` | synthetic non-speech: silence, white/pink/brown noise, mains hum, clicks, beeps; 5–30 s | 96 (26 min) | any output is a hallucination. No music (no small open music set used) |
+
+NPSC sentences containing `<qq>` or `<INAUDIBLE>` (reference incomplete) or shorter than 1 s / longer than 30 s
+are dropped.
 
 ## Method notes (read these before quoting a number)
 
-- **Decoding:** greedy everywhere (`num_beams=1`), bf16, each library's default attention implementation (no flash-attn install). Nordlyd via
-  `qwen-asr` with the prompt format from NB's own `inference.py` (vendored, unmodified, in `third_party/`);
-  Whisper models (NB and OpenAI) via the 🤗 ASR pipeline with `language=no|nn`, `task=transcribe`, `chunk_length_s=30`.
-- **Language:** Nordlyd gets `nob` for Bokmål sets and `nno` for Nynorsk; Whisper models `no` / `nn`.
-- **WER normalisation** (`bench/normalize.py`): lowercase, strip punctuation and NPSC tags, collapse spaces,
-  applied identically to reference and hypothesis. Numbers are *not* verbalised. `--normalizer no_fillers`
-  additionally drops filled pauses (`eh`, `øh`, `mm`, …). Raw outputs are kept for rescoring.
-- **Confidence:** corpus WER with 95% bootstrap CIs; head-to-head claims use a *paired* bootstrap
-  (`results/comparisons.txt`).
-- **Timing:** wall clock around the model call with `cuda.synchronize()`, after a warm-up; audio decode excluded.
-  `load_s` is disk → GPU (models are pre-fetched in setup). VRAM: `torch_peak_alloc` is PyTorch's own peak;
-  `nvml_peak_used` is whole-device usage (includes CUDA context, vLLM's pre-allocation, **and your desktop** if
-  the node drives a display).
-- **Data contamination:** NPSC *train* is very likely in the NB models' training data (NB built both and NPSC);
-  we use only the *test* split. FLEURS may be in OpenAI Whisper's training data. FLEURS is the cleanest outside check. The NB model cards report their own
-  numbers on an internal Språkrådet set; ours are not comparable 1:1.
-- **Reading-optimised vs verbatim references:** FLEURS references are written text (fits `-ro`); NPSC references
-  are verbatim (fits `-vb` / `nb-whisper-large-verbatim`). Compare like with like.
+- **Scoring (`bench/score.py`, `bench/normalize.py`):** every ASR result is scored three ways.
+  *strict* = basic normaliser (lowercase, punctuation and NPSC tags removed, é→e, digit groups joined) against the
+  primary reference. *multi* = the same, taking the better of NPSC's verbatim (`sentence_text`, numbers spelled out,
+  radical Bokmål) and normalised (`normsentence_text`, digits, abbreviations) references per utterance.
+  *lenient* (the headline) = multi-reference plus a lenient normaliser: filled pauses dropped, hyphenated compounds
+  joined, common abbreviations expanded (bl.a., f.eks., ca., %, mill.), and a short explicit list of spelling variants
+  that are officially allowed **within** one written standard (blei/ble, framtida/framtiden, ønsker/ønskjer/ynskjer, …).
+  Writing Bokmål in a Nynorsk transcript still counts as an error. Numbers are not verbalised.
+- **Confidence:** corpus WER with 95% *cluster* bootstrap CIs: whole NPSC speakers / FLEURS sentences are
+  resampled, because utterances from one speaker or of one sentence are not independent. Head-to-head claims use a
+  paired cluster bootstrap with Holm-adjusted p-values across all comparisons (`results/comparisons.md`).
+- **Decoding and prompting:** greedy (`num_beams=1`) except the `-beam5` systems; no temperature fallback.
+  Nordlyd uses NB's own `make_prompt()` (vendored unmodified in `third_party/`); base Qwen3-ASR uses
+  `qwen_asr.transcribe()`; Whisper uses `language=no|nn` and `task=transcribe` (or `translate` for English).
+  Precision per family: Nordlyd/Qwen3-ASR bf16 (NB's card requires it), Whisper fp16 (its standard; CTranslate2 fp16).
+- **Equal token budget:** every system may generate at most `64 + 20 × seconds` new tokens per clip (Whisper also
+  ≤ 440 per 30 s window, its context limit). Hitting it is flagged `truncated`; WER without runaway/truncated
+  utterances is reported alongside. Tokenisers differ, so the budget is equal in tokens, not exactly in words.
+- **Long audio:** each family uses its authors' recommended method: Nordlyd decodes up to 20 min in one pass (NB's
+  helper); base Qwen3-ASR uses `qwen_asr`'s own chunking; Whisper in transformers uses `chunk_length_s=28` with
+  timestamps (NB-Whisper card); Whisper in CTranslate2 uses faster-whisper's sequential decoding, windows decoded
+  independently. No FLEURS/NPSC clip exceeds 30 s; long audio only appears in `speed`.
+- **Engines:** each family is measured on a plain engine (transformers) and an optimised one (Nordlyd: vLLM;
+  Whisper: CTranslate2). Speed claims should compare like with like (same engine class, same batch size); the parity
+  table in `comparisons.md` shows whether transcripts change between engines.
+- **Timing:** wall clock around the model call with `cuda.synchronize()`, after warm-up on the longest and a short
+  clip. Includes CPU feature extraction and GPU decoding; excludes reading the file. Batched runs report amortised
+  time per clip (`amortized_latency_s`), not latency. `load_s` is disk → GPU.
+- **Memory:** `torch_peak_alloc` is PyTorch's own peak (not meaningful for vLLM and CTranslate2, which allocate
+  outside it); `nvml_peak_used` is whole-device usage sampled every 50 ms (includes CUDA context, vLLM's reserved pool
+  and **your desktop** if the node drives a display; can miss sub-50 ms peaks).
+- **Data contamination:** NB-Whisper's card lists NPSC and Storting transcripts as training data, and Nordlyd's
+  training configs include Storting audio. The NPSC *test* meetings (2017–18) may well be inside those corpora, so
+  NPSC results can favour both NB families over OpenAI Whisper and base Qwen3-ASR. FLEURS is not known to be in NB's
+  training data, but neither card rules it out, and it may be in OpenAI's. The NB cards report numbers on an
+  internal Språkrådet set; ours are not comparable 1:1.
+- **Reading-optimised vs verbatim:** FLEURS references are written text (fits `-ro`); NPSC primary references are
+  verbatim (fits `-vb` / `nb-whisper-large-verbatim`). The lenient multi-reference scoring narrows this gap but
+  does not remove it; compare like with like.
 
 ## Layout
 
 ```
-bench/          data.py  models.py  run_eval.py  speed.py  score.py  normalize.py  plots.py  fetch.py  common.py  serve.py
+bench/          data.py  models.py  run_eval.py  speed.py  score.py  analyze.py  normalize.py  plots.py  fetch.py  common.py  serve.py
 scripts/        setup.sh  run_all.sh  serve.sh  mic.sh
 mic/            mic.py (push-to-talk client, standalone uv script)
 third_party/    nordlyd_inference.py (NB helper, Apache-2.0)  NORDLYD_LICENSE
-results/        summary*.md|csv  comparisons.txt  speed.jsonl  figures/  raw/  logs/
+results/        summary.md|csv  comparisons.md|csv  analysis.md  annotation/  speed.jsonl  figures/  raw/  logs/
 ```
 
 ## Findings from setting up
@@ -221,6 +254,14 @@ results/        summary*.md|csv  comparisons.txt  speed.jsonl  figures/  raw/  l
   Nynorsk<asr_text>`) and verbatim mode with a control token; whether those can be sent through `llama-server`'s
   API is untested. The Whisper models need whisper.cpp (`whisper-server`) instead; the NB-Whisper repos include
   whisper.cpp files.
+- **faster-whisper's default suppressed tokens hurt NB-Whisper:** its default (`suppress_tokens=[-1]`, "non-speech
+  tokens") suppresses tokens NB-Whisper uses: in a CPU test, NB-Whisper tiny on CTranslate2 wrote "mye *i* felles med
+  oppførselen *i* løver" instead of "*til* felles … *til* løver". Passing the model's own `generation_config.json`
+  `suppress_tokens` (what transformers uses) restores it; `bench/models.py` does that.
+- **Base Qwen3-ASR does not do Norwegian:** in CPU smoke tests, `Qwen/Qwen3-ASR-0.6B` (language auto-detected) labelled
+  Norwegian speech as Swedish and transcribed it in Swedish ("En lövflug uppförer…"). GPU results with 1.7B pending.
+- **Whisper sequential long-form can repeat a sentence at window boundaries** (seen with NB-Whisper tiny on
+  CTranslate2 at ~55 s); the long-form WER in `speed` captures this.
 - **Reading-optimised mode removes disfluencies** (*som som* → *som*), which counts as deletions against NPSC's
   verbatim references, by design. Compare `-vb` systems against NPSC.
 
@@ -235,4 +276,8 @@ Norway / Språkbanken); audio is not committed, and `bench/data.py` downloads it
 
 - `torch cannot see the GPU`: `nvidia-smi` works but CUDA fails → `sudo modprobe nvidia_uvm`, or reboot after a driver update.
 - vLLM OOM at start-up: it pre-allocates `gpu_memory_utilization` (0.6 = 14 GB) of the card. Close other GPU users.
-- For stable timings: keep the node otherwise idle; `nvidia-smi -q -d CLOCK,POWER` is recorded in each result's metadata.
+- CTranslate2 cannot find `libcublas.so.12` / `libcudnn*.so.9`: the CUDA libraries come with the PyTorch wheels;
+  `bench/models.py` imports torch first so they are loaded. If it still fails, add the venv's
+  `site-packages/nvidia/{cublas,cudnn}/lib` to `LD_LIBRARY_PATH`.
+- For stable timings: keep the node otherwise idle. Each result's metadata records the git commit, library versions,
+  dataset revisions, and the GPU's clocks, power, temperature and persistence mode at the time of the run.

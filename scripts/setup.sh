@@ -42,7 +42,7 @@ PY
 say "Datasets (FLEURS nb test, NPSC test nb/nn) -> data/"
 uv run python -m bench.data
 
-say "Model snapshots (~30 GB into \${HF_HOME:-~/.cache/huggingface})"
+say "Model snapshots (~37 GB into \${HF_HOME:-~/.cache/huggingface}) + CTranslate2 conversions (~11 GB)"
 uv run python -m bench.fetch
 
 say "Done. Next: ./scripts/run_all.sh"

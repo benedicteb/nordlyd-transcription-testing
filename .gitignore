@@ -6,4 +6,6 @@ data/
 screenshots/
 results/*.bak.jsonl
 mic/recordings/
-results/*.smoke.jsonl
+# smoke-test artefacts (./scripts/run_all.sh smoke)
+results/**/*smoke*
+results/*_with_tags.*

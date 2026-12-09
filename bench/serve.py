@@ -51,7 +51,7 @@ class ModelCache:
             gc.collect()
             _empty_cache(self.device)
         t = time.perf_counter()
-        print(f"loading {name} on {self.device} ({self.dtype}) ...", flush=True)
+        print(f"loading {name} on {self.device} ({self.dtype or 'default dtype'}) ...", flush=True)
         model = load_system(name, device=self.device, dtype=self.dtype)
         load_s = time.perf_counter() - t
         # warm-up: the first call compiles/caches GPU kernels; keep that out of the first take's latency
@@ -95,7 +95,7 @@ def create_app(cache: ModelCache):
     @app.get("/systems")
     def systems():
         return jsonify(systems=[s for s in SYSTEMS], loaded=list(cache.models), device=cache.device,
-                       dtype=cache.dtype)
+                       dtype=cache.dtype or "per family")
 
     @app.post("/transcribe")
     def transcribe():
@@ -155,14 +155,14 @@ def main():
     p.add_argument("--port", type=int, default=int(os.environ.get("NB_PORT", 8765)))
     p.add_argument("--device", default=None, help="cuda:0 | mps | cpu (default: best available)")
     p.add_argument("--dtype", default=None,
-                   help="default: bfloat16 on CUDA and MPS (Nordlyd is a bf16 model), float32 on CPU")
+                   help="default: per family on GPU/MPS (Nordlyd/Qwen bfloat16, Whisper float16); float32 on CPU")
     p.add_argument("--max-loaded", type=int, default=4, help="models kept in memory at once")
     p.add_argument("--preload", nargs="*", default=[], choices=list(SYSTEMS))
     p.add_argument("--exit-on-stdin-eof", action="store_true",
                    help="exit when stdin closes (lets scripts/mic.sh stop a server it started over ssh)")
     a = p.parse_args()
     device = a.device or default_device()
-    dtype = a.dtype or {"cpu": "float32"}.get(device, "bfloat16")
+    dtype = a.dtype  # None = each family's standard (Nordlyd/Qwen bf16, Whisper fp16, CPU fp32)
     if a.exit_on_stdin_eof:
         def watch():
             sys.stdin.read()
@@ -172,7 +172,7 @@ def main():
     cache = ModelCache(device, dtype, max(a.max_loaded, len(a.preload), 1))
     for name in a.preload:
         cache.get(name)
-    print(f"serving on http://{a.host}:{a.port}  device={device} dtype={dtype}", flush=True)
+    print(f"serving on http://{a.host}:{a.port}  device={device} dtype={dtype or 'per family'}", flush=True)
     create_app(cache).run(host=a.host, port=a.port, threaded=True)
 
 

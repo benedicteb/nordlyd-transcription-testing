@@ -19,6 +19,9 @@ dependencies = [
     "nvidia-ml-py>=12",
     "tabulate",
     "flask",                    # bench.serve (already pulled in by qwen-asr)
+    "ctranslate2>=4.5",         # Whisper on the CTranslate2 engine (CUDA 12 / cuDNN 9 libs come with torch)
+    "faster-whisper>=1.1",
+    "sacrebleu>=2.4",           # chrF/BLEU for speech translation
 ]
 
 [project.optional-dependencies]

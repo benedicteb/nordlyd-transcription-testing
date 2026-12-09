@@ -18,9 +18,11 @@ FIG = RESULTS_DIR / "figures"
 TEXT, TEXT2, GRID, SURFACE = "#191919", "#666666", "#e6e6e6", "#ffffff"
 # Reference categorical palette, slots 1-3. With up to 15 systems, colour encodes the *family*
 # (identity stays readable because every bar/line/point is labelled by name); hatching = verbatim mode.
-FAMILY_COLOR = {"nordlyd": "#257de0", "whisper": "#f47230", "openai": "#00b894"}
-FAMILY_LABEL = {"nordlyd": "Nordlyd (Dec 2026 preview)", "whisper": "NB-Whisper", "openai": "OpenAI Whisper"}
-ORDER = ["nordlyd-1.7b-ro", "nordlyd-1.7b-vb", "nordlyd-0.6b-ro", "nordlyd-0.6b-vb",
+FAMILY_COLOR = {"nordlyd": "#257de0", "whisper": "#f47230", "openai": "#00b894", "qwen": "#f2a600"}
+FAMILY_LABEL = {"nordlyd": "Nordlyd (Dec 2026 preview)", "whisper": "NB-Whisper", "openai": "OpenAI Whisper",
+                "qwen": "Qwen3-ASR (base)"}
+ORDER = ["nordlyd-1.7b-ro", "nordlyd-1.7b-ro-beam5", "nordlyd-1.7b-vb", "nordlyd-0.6b-ro", "nordlyd-0.6b-vb",
+         "qwen3-asr-1.7b", "qwen3-asr-0.6b", "nb-whisper-large-beam5", "whisper-large-v3-beam5",
          "nb-whisper-large", "nb-whisper-large-verbatim", "nb-whisper-large-distil-turbo-beta",
          "nb-whisper-medium", "nb-whisper-small", "nb-whisper-base", "nb-whisper-tiny",
          "whisper-large-v3", "whisper-large-v3-turbo"]
@@ -37,7 +39,7 @@ def ordered(present) -> list[str]:
 
 
 def family(system: str) -> str:
-    spec = SYSTEMS.get(system, {})
+    spec = SYSTEMS.get(system.split(" (")[0], {})
     return spec.get("family", spec.get("kind", "whisper"))
 
 
@@ -67,6 +69,21 @@ def style_axes(ax):
     ax.tick_params(colors=TEXT2, labelsize=9)
     ax.grid(color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
+
+
+def end_labels(ax, items, min_gap_px=13):
+    """Direct labels at line ends, pushed apart vertically so they never overlap. items = [(x, y, text)]."""
+    if not items:
+        return
+    fig = ax.figure
+    fig.canvas.draw()
+    pts = sorted(((ax.transData.transform((x, y))[1], x, y, t) for x, y, t in items), key=lambda p: p[0])
+    placed = []
+    for py, x, y, t in pts:
+        target = py if not placed else max(py, placed[-1] + min_gap_px)
+        placed.append(target)
+        dy_pt = (target - py) * 72 / fig.dpi
+        ax.annotate(t, (x, y), xytext=(6, dy_pt), textcoords="offset points", va="center", fontsize=8.5, color=TEXT)
 
 
 def save(fig, name):
@@ -108,7 +125,7 @@ def wer_panels(df):
         [Patch(facecolor="white", edgecolor=TEXT2, hatch="////", label="verbatim mode")]
     fig.legend(handles=handles, loc="lower left", ncol=3, frameon=False, fontsize=9, labelcolor=TEXT,
                bbox_to_anchor=(0.01, -0.06))
-    fig.suptitle("Word error rate by test set (greedy, batch 1, 95% bootstrap CI)",
+    fig.suptitle("Word error rate by test set (lenient multi-reference scoring, batch 1, 95% cluster-bootstrap CI)",
                  x=0.01, ha="left", fontsize=11, color=TEXT)
     fig.tight_layout()
     save(fig, "wer_by_dataset")
@@ -118,13 +135,13 @@ def line_chart(sp, y, ylabel, title, name, logy=False):
     fig, ax = plt.subplots(figsize=(7, 4.2))
     style_axes(ax)
     systems = ordered(sp.system)
+    labels = []
     for s in systems:
         g = sp[sp.system == s].sort_values("duration")
         ax.plot(g.duration, g[y], color=color(s), linewidth=2, linestyle=dash(s, systems), marker="o",
                 markersize=6, markeredgecolor=SURFACE, markeredgewidth=1.5, label=short(s))
         last = g.iloc[-1]
-        ax.annotate(short(s), (last.duration, last[y]), xytext=(6, 0), textcoords="offset points",
-                    va="center", fontsize=8.5, color=TEXT)
+        labels.append((last.duration, last[y], short(s)))
     from matplotlib.ticker import FuncFormatter, NullFormatter
 
     plain = FuncFormatter(lambda v, _: f"{v:g}")
@@ -139,6 +156,7 @@ def line_chart(sp, y, ylabel, title, name, logy=False):
         ax.yaxis.set_minor_formatter(NullFormatter())
     ax.tick_params(which="minor", colors=GRID)
     ax.set_xlabel("audio length (s, log scale)", fontsize=9, color=TEXT2)
+    end_labels(ax, labels)
     ax.set_ylabel(ylabel, fontsize=9, color=TEXT2)
     ax.set_title(title, fontsize=11, color=TEXT, loc="left")
     ax.legend(frameon=False, fontsize=8.5, labelcolor=TEXT, loc="upper left")
@@ -154,15 +172,22 @@ def speed_charts():
     sp = pd.DataFrame([r for r in rows if "error" not in r])
     if sp.empty:
         return
-    # keep the latest measurement per (system, target)
-    sp = sp.drop_duplicates(["system", "target_s"], keep="last")
+    if "backend" not in sp:
+        sp["backend"] = "transformers"
+    sp["backend"] = sp.backend.fillna("transformers")
+    sp["peak_gb"] = sp.torch_peak_alloc_mb.fillna(sp.nvml_peak_used_mb) / 1024
+    # one point per (system, engine, target length): mean over the concatenation variants
+    sp = (sp.groupby(["system", "backend", "target_s"], as_index=False)
+          .agg(duration=("duration", "mean"), lat_med_s=("lat_med_s", "median"), wer=("wer", "mean"),
+               peak_gb=("peak_gb", "max")))
+    sp["system"] = sp.system + sp.backend.map(lambda b: "" if b == "transformers" else f" ({b})")
     sp["lat_ms"] = sp.lat_med_s * 1000
-    sp["peak_gb"] = sp.torch_peak_alloc_mb / 1024
     line_chart(sp, "lat_ms", "latency, ms (log scale)", "Transcription latency vs audio length (RTX 4090, batch 1)",
                "latency_vs_length", logy=True)
-    line_chart(sp, "wer", "WER %", "Long-form accuracy: concatenated FLEURS clips", "longform_wer")
-    line_chart(sp, "peak_gb", "peak allocated VRAM, GiB", "Peak GPU memory vs audio length (bf16, batch 1)",
-               "vram_vs_length")
+    line_chart(sp, "wer", "WER % (lenient, mean of 3 concatenations)",
+               "Long-form accuracy: concatenated FLEURS clips", "longform_wer")
+    line_chart(sp, "peak_gb", "peak GPU memory, GiB (torch peak; NVML for CTranslate2)",
+               "Peak GPU memory vs audio length (batch 1)", "vram_vs_length")
 
 
 def throughput_charts(df):
@@ -171,25 +196,28 @@ def throughput_charts(df):
         return
     fl["bs"] = fl.backend.str.extract(r"_bs(\d+)").astype(float).fillna(1)
     fl["engine"] = fl.backend.str.replace(r"_bs\d+", "", regex=True)
-    tf = fl[fl.engine == "transformers"]
-    sweeps = [s for s in ordered(tf.system) if (tf.system == s).sum() >= 2]
+    lines = fl[fl.engine.isin(["transformers", "ct2"])].copy()
+    lines["label"] = lines.system + lines.engine.map(lambda e: "" if e == "transformers" else " (ct2)")
+    sweeps = [s for s in ordered(lines.label) if (lines.label == s).sum() >= 2]
     if not sweeps and (fl.engine == "vllm").sum() == 0:
         return
-    fig, ax = plt.subplots(figsize=(7, 4.2))
+    fig, ax = plt.subplots(figsize=(7.5, 4.6))
     style_axes(ax)
+    tp_labels = []
     for s in sweeps:
-        g = tf[tf.system == s].sort_values("bs")
-        ax.plot(g.bs, g.rtfx, color=color(s), linewidth=2, linestyle=dash(s, sweeps), marker="o", markersize=6,
-                markeredgecolor=SURFACE, markeredgewidth=1.5, label=f"{short(s)} (transformers)")
-        ax.annotate(short(s), (g.bs.iloc[-1], g.rtfx.iloc[-1]), xytext=(6, 0), textcoords="offset points",
-                    va="center", fontsize=8.5, color=TEXT)
+        g = lines[lines.label == s].sort_values("bs")
+        ax.plot(g.bs, g.rtfx, color=color(s), linewidth=2, linestyle=":" if "(ct2)" in s else dash(s, sweeps),
+                marker="s" if "(ct2)" in s else "o", markersize=6,
+                markeredgecolor=SURFACE, markeredgewidth=1.5, label=short(s))
+        tp_labels.append((g.bs.iloc[-1], g.rtfx.iloc[-1], short(s)))
     for _, r in fl[fl.engine == "vllm"].iterrows():
         ax.scatter([r.bs], [r.rtfx], marker="D", s=70, color=color(r.system), edgecolor=TEXT, linewidth=1,
                    zorder=3, label=f"{short(r.system)} (vLLM, all requests at once)")
         ax.annotate(f"{short(r.system)} vLLM", (r.bs, r.rtfx), xytext=(6, 6), textcoords="offset points",
                     fontsize=8.5, color=TEXT)
     ax.set_xscale("log", base=2)
-    ax.set_xlabel("batch size (log2); vLLM plotted at its request count", fontsize=9, color=TEXT2)
+    end_labels(ax, tp_labels)
+    ax.set_xlabel("batch size (log2); vLLM plotted at its request count. Dotted = CTranslate2", fontsize=9, color=TEXT2)
     ax.set_ylabel("throughput, seconds of audio per second (RTFx)", fontsize=9, color=TEXT2)
     ax.set_title("Throughput on FLEURS test (74.8 min audio), RTX 4090", fontsize=11, color=TEXT, loc="left")
     ax.legend(frameon=False, fontsize=8, labelcolor=TEXT, loc="upper left")
@@ -201,7 +229,7 @@ def tradeoff(df, x, xlabel, title, name):
     """WER vs model size or latency, one panel per test set. Reading-optimised/default systems only
     (verbatim variants answer a different question). Whisper ladder is connected in size order."""
     tf = df[(df.backend == "transformers") & (df.tag.fillna("") == "")].copy()
-    tf = tf[~tf.system.map(is_verbatim)]
+    tf = tf[~tf.system.map(is_verbatim) & ~tf.system.str.contains("beam")]
     tf["params_m"] = tf.system.map(lambda s: PARAMS_M.get(SYSTEMS.get(s, {}).get("model")))
     tf = tf.dropna(subset=[x])
     datasets = [d for d in DATASET_LABEL if d in set(tf.dataset)]
@@ -216,7 +244,7 @@ def tradeoff(df, x, xlabel, title, name):
             if g.empty:
                 continue
             if fam == "whisper":  # the size ladder as a line (turbo is a branch, plotted unconnected)
-                lad = g[~g.system.str.contains("turbo")]
+                lad = g[~g.system.str.contains("turbo|beam")]
                 ax.plot(lad[x], lad.wer, color=c, linewidth=2, zorder=2)
             ax.errorbar(g[x], g.wer, yerr=[g.wer - g.wer_lo, g.wer_hi - g.wer], fmt="none", ecolor=c,
                         elinewidth=1, alpha=0.6, zorder=2)
@@ -229,7 +257,7 @@ def tradeoff(df, x, xlabel, title, name):
         from matplotlib.ticker import FuncFormatter, NullFormatter
         ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
         ax.xaxis.set_minor_formatter(NullFormatter())
-        ax.set_ylim(bottom=0)
+        ax.set_ylim(0, sub.wer_hi.max() * 1.15 if sub.wer_hi.notna().any() else None)
         ax.set_title(DATASET_LABEL[d], fontsize=10, color=TEXT, loc="left")
         ax.set_xlabel(xlabel, fontsize=9, color=TEXT2)
     axes[0][0].set_ylabel("WER % (lower is better)", fontsize=9, color=TEXT2)
@@ -239,10 +267,49 @@ def tradeoff(df, x, xlabel, title, name):
     save(fig, name)
 
 
+def bar_chart(df, value, lo, hi, xlabel, title, name, note=""):
+    systems = ordered(df.system)
+    if not systems:
+        return
+    fig, ax = plt.subplots(figsize=(7, 0.42 * len(systems) + 1.3))
+    style_axes(ax)
+    ax.grid(axis="y", visible=False)
+    sub = df.set_index("system")
+    for i, s in enumerate(systems):
+        r = sub.loc[s]
+        ax.barh(i, r[value], height=0.62, color=color(s), edgecolor=SURFACE, linewidth=2)
+        if lo:
+            ax.errorbar(r[value], i, xerr=[[r[value] - r[lo]], [r[hi] - r[value]]], fmt="none", ecolor=TEXT2,
+                        elinewidth=1, capsize=2)
+        ax.text((r[hi] if lo else r[value]) + 0.01 * max(df[value].max(), 1), i, f"{r[value]:.1f}", va="center",
+                fontsize=8.5, color=TEXT)
+    ax.set_yticks(range(len(systems)), [short(s) for s in systems], fontsize=9, color=TEXT)
+    ax.invert_yaxis()
+    ax.set_xlabel(xlabel, fontsize=9, color=TEXT2)
+    ax.set_title(title, fontsize=11, color=TEXT, loc="left")
+    if note:
+        fig.text(0.01, -0.02, note, fontsize=8, color=TEXT2, ha="left", va="top")
+    fig.tight_layout()
+    save(fig, name)
+
+
 def main():
     csv = RESULTS_DIR / "summary.csv"
     if csv.exists():
         df = pd.read_csv(csv)
+        df = df[df.tag.fillna("") == ""]
+        tr = df[(df.dataset == "fleurs_nb2en") & (df.backend == "transformers")]
+        if not tr.empty:
+            bar_chart(tr, "chrf", "chrf_lo", "chrf_hi", "chrF++ vs English reference (higher is better)",
+                      "Speech translation: Norwegian audio → English text (FLEURS)", "translation_chrf",
+                      "Nordlyd: target_lang eng. Whisper: task=translate (NB-Whisper and turbo may answer in Norwegian).")
+        pr = df[(df.dataset == "noise_probe") & (df.backend == "transformers")]
+        if not pr.empty:
+            bar_chart(pr, "clips_with_output_pct", None, None, "% of non-speech clips with any output (lower is better)",
+                      "Hallucination on silence and noise (96 synthetic clips)", "hallucination_noise_probe")
+        df = df[df.dataset.isin(["fleurs_nb", "npsc_nb", "npsc_nn"])].copy()
+        # headline accuracy = lenient multi-reference scoring (see score.py)
+        df["wer"], df["wer_lo"], df["wer_hi"] = df.wer_lenient, df.wer_lenient_lo, df.wer_lenient_hi
         wer_panels(df)
         tradeoff(df, "params_m", "parameters, millions (log scale)",
                  "Accuracy vs model size (reading-optimised / default modes)", "wer_vs_size")

@@ -12,12 +12,18 @@ DATA_DIR = Path(os.environ.get("NB_DATA_DIR", ROOT / "data"))
 RESULTS_DIR = Path(os.environ.get("NB_RESULTS_DIR", ROOT / "results"))
 RAW_DIR = RESULTS_DIR / "raw"
 
-DATASETS = ["fleurs_nb", "npsc_nb", "npsc_nn"]
+ASR_SETS = ["fleurs_nb", "npsc_nb", "npsc_nn"]        # speech recognition, scored with WER/CER
+TRANSLATION_SETS = ["fleurs_nb2en"]                   # Norwegian speech -> English text, scored with chrF/BLEU
+PROBE_SETS = ["noise_probe"]                          # no speech at all: every output word is a hallucination
+DATASETS = ASR_SETS + TRANSLATION_SETS + PROBE_SETS
 
 # Pinned model revisions (as of 2026-12-09) so results are reproducible.
 MODELS = {
     "nordlyd-1.7b": ("NbAiLab/nordlyd-asr-qwen17B-dec26preview", "118c1229cbb46bb94ea4dc9e7eac3bbddf1f257f"),
     "nordlyd-0.6b": ("NbAiLab/nordlyd-asr-qwen06B-dec26preview", "7d7ee1c93a052b4e4edfb3e0b4f54601e9711d06"),
+    # The base checkpoints Nordlyd starts from (control: architecture vs NB's data/recipe).
+    "qwen3-asr-1.7b": ("Qwen/Qwen3-ASR-1.7B", "7278e1e70fe206f11671096ffdd38061171dd6e5"),
+    "qwen3-asr-0.6b": ("Qwen/Qwen3-ASR-0.6B", "5eb144179a02acc5e5ba31e748d22b0cf3e303b0"),
     "nb-whisper-large": ("NbAiLab/nb-whisper-large", "8c6249fdeeb4dcd05e5735a4c39640607eb6e4ac"),
     "nb-whisper-large-verbatim": ("NbAiLab/nb-whisper-large-verbatim", "9e28cb1f991aa065040a25017c37ba25be47746a"),
     "nb-whisper-large-distil-turbo-beta": ("NbAiLab/nb-whisper-large-distil-turbo-beta",
@@ -31,34 +37,59 @@ MODELS = {
     "whisper-large-v3-turbo": ("openai/whisper-large-v3-turbo", "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"),
 }
 
-# Parameter counts (safetensors metadata on the Hub; Nordlyd includes its audio encoder).
+# Parameter counts (safetensors metadata on the Hub; Qwen3-ASR/Nordlyd include their audio encoder).
 PARAMS_M = {
-    "nordlyd-1.7b": 2038, "nordlyd-0.6b": 782,
+    "nordlyd-1.7b": 2038, "nordlyd-0.6b": 782, "qwen3-asr-1.7b": 2349, "qwen3-asr-0.6b": 938,
     "nb-whisper-large": 1543, "nb-whisper-large-verbatim": 1543, "nb-whisper-large-distil-turbo-beta": 756,
     "nb-whisper-medium": 764, "nb-whisper-small": 242, "nb-whisper-base": 73, "nb-whisper-tiny": 38,
     "whisper-large-v3": 1543, "whisper-large-v3-turbo": 809,
 }
 
 # A "system" = model + decoding settings. Name format is what appears in tables/plots.
-#   kind: nordlyd | whisper (which loader); family: for plots (default = kind); style only applies to Nordlyd.
+#   kind:     nordlyd | whisper | qwen  (which loader)
+#   family:   for plots and grouping (default = kind; OpenAI Whisper = "openai")
+#   style:    Nordlyd only: reading_optimised | verbatim
+#   beams:    beam width (default 1 = greedy, used everywhere unless stated)
+#   datasets: which sets the system is run on by default
+#   backends: inference engines it supports (transformers always; vllm for Nordlyd; ct2 for Whisper)
+_ASR, _MAIN = ASR_SETS, ASR_SETS + PROBE_SETS
 SYSTEMS = {
-    "nordlyd-1.7b-ro": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised"),
-    "nordlyd-1.7b-vb": dict(kind="nordlyd", model="nordlyd-1.7b", style="verbatim"),
-    "nordlyd-0.6b-ro": dict(kind="nordlyd", model="nordlyd-0.6b", style="reading_optimised"),
-    "nordlyd-0.6b-vb": dict(kind="nordlyd", model="nordlyd-0.6b", style="verbatim"),
-    "nb-whisper-large": dict(kind="whisper", model="nb-whisper-large"),
-    "nb-whisper-large-verbatim": dict(kind="whisper", model="nb-whisper-large-verbatim"),
-    # Bokmål-only model per its card, so not scored on Nynorsk.
+    "nordlyd-1.7b-ro": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised",
+                            datasets=_MAIN + TRANSLATION_SETS),
+    "nordlyd-1.7b-vb": dict(kind="nordlyd", model="nordlyd-1.7b", style="verbatim", datasets=_ASR),
+    "nordlyd-0.6b-ro": dict(kind="nordlyd", model="nordlyd-0.6b", style="reading_optimised",
+                            datasets=_MAIN + TRANSLATION_SETS),
+    "nordlyd-0.6b-vb": dict(kind="nordlyd", model="nordlyd-0.6b", style="verbatim", datasets=_ASR),
+    "nordlyd-1.7b-ro-beam5": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", beams=5,
+                                  datasets=_ASR),
+    # Base Qwen3-ASR, called the way its authors intend (qwen_asr.transcribe, language auto-detected:
+    # Norwegian is not in Qwen3-ASR's supported-language list, so it cannot be forced).
+    "qwen3-asr-1.7b": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b", datasets=_MAIN),
+    "qwen3-asr-0.6b": dict(kind="qwen", family="qwen", model="qwen3-asr-0.6b", datasets=_MAIN),
+    "nb-whisper-large": dict(kind="whisper", model="nb-whisper-large", datasets=_MAIN + TRANSLATION_SETS),
+    "nb-whisper-large-beam5": dict(kind="whisper", model="nb-whisper-large", beams=5, datasets=_ASR),
+    "nb-whisper-large-verbatim": dict(kind="whisper", model="nb-whisper-large-verbatim", datasets=_ASR),
+    # Bokmål-only model per its card, so not run on Nynorsk.
     "nb-whisper-large-distil-turbo-beta": dict(kind="whisper", model="nb-whisper-large-distil-turbo-beta",
-                                               skip=["npsc_nn"]),
-    "nb-whisper-medium": dict(kind="whisper", model="nb-whisper-medium"),
-    "nb-whisper-small": dict(kind="whisper", model="nb-whisper-small"),
-    "nb-whisper-base": dict(kind="whisper", model="nb-whisper-base"),
-    "nb-whisper-tiny": dict(kind="whisper", model="nb-whisper-tiny"),
-    "whisper-large-v3": dict(kind="whisper", family="openai", model="whisper-large-v3"),
-    "whisper-large-v3-turbo": dict(kind="whisper", family="openai", model="whisper-large-v3-turbo"),
+                                               datasets=["fleurs_nb", "npsc_nb"] + PROBE_SETS),
+    "nb-whisper-medium": dict(kind="whisper", model="nb-whisper-medium", datasets=_MAIN),
+    # Smaller sizes: one FLEURS point each is enough for the size curve.
+    "nb-whisper-small": dict(kind="whisper", model="nb-whisper-small", datasets=["fleurs_nb"]),
+    "nb-whisper-base": dict(kind="whisper", model="nb-whisper-base", datasets=["fleurs_nb"]),
+    "nb-whisper-tiny": dict(kind="whisper", model="nb-whisper-tiny", datasets=["fleurs_nb"]),
+    "whisper-large-v3": dict(kind="whisper", family="openai", model="whisper-large-v3",
+                             datasets=_MAIN + TRANSLATION_SETS),
+    "whisper-large-v3-beam5": dict(kind="whisper", family="openai", model="whisper-large-v3", beams=5,
+                                   datasets=_ASR),
+    "whisper-large-v3-turbo": dict(kind="whisper", family="openai", model="whisper-large-v3-turbo",
+                                   datasets=_MAIN + TRANSLATION_SETS),
 }
+BACKENDS = {"nordlyd": ["transformers", "vllm"], "whisper": ["transformers", "ct2"], "qwen": ["transformers"]}
 DEFAULT_EVAL_SYSTEMS = list(SYSTEMS)
+
+
+def system_datasets(system: str) -> list[str]:
+    return SYSTEMS[system].get("datasets", ASR_SETS)
 
 
 def read_jsonl(path):
@@ -84,29 +115,42 @@ def load_manifest(dataset: str, limit: int | None = None) -> list[dict]:
     return rows[:limit] if limit else rows
 
 
+def _git_state() -> dict:
+    try:
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                             timeout=10).stdout.strip()
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=10).stdout.strip())
+        return dict(git_sha=sha or None, git_dirty=dirty)
+    except Exception:
+        return {}
+
+
 def env_info() -> dict:
+    """Everything needed to reproduce or explain a number: code, library, data and GPU state."""
+    import importlib.metadata as md
+
     import torch
 
     info = dict(python=platform.python_version(), torch=torch.__version__, cuda=torch.version.cuda,
-                host=platform.node(), kernel=platform.release())
-    try:
-        import transformers
-        info["transformers"] = transformers.__version__
-    except Exception:
-        pass
-    try:
-        import vllm
-        info["vllm"] = vllm.__version__
-    except Exception:
-        pass
+                host=platform.node(), kernel=platform.release(), **_git_state())
+    for pkg in ("transformers", "qwen-asr", "vllm", "ctranslate2", "faster-whisper", "jiwer", "sacrebleu"):
+        try:
+            info[pkg] = md.version(pkg)
+        except md.PackageNotFoundError:
+            pass
+    rev = DATA_DIR / "REVISIONS.json"
+    if rev.exists():
+        info["data_revisions"] = json.loads(rev.read_text())
     if torch.cuda.is_available():
         p = torch.cuda.get_device_properties(0)
         info.update(gpu=p.name, gpu_mem_gb=round(p.total_memory / 2**30, 1))
+        q = ("driver_version,pstate,clocks.sm,clocks.mem,clocks.max.sm,power.draw,power.limit,"
+             "temperature.gpu,persistence_mode,display_active,memory.used")
         try:
-            q = "driver_version,power.limit,clocks.max.sm"
             out = subprocess.run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader"],
-                                 capture_output=True, text=True, timeout=10).stdout.strip()
-            info["nvidia_smi"] = out
+                                 capture_output=True, text=True, timeout=10).stdout.strip().splitlines()[0]
+            info["nvidia_smi"] = dict(zip(q.split(","), [v.strip() for v in out.split(",")]))
         except Exception:
             pass
     return info
