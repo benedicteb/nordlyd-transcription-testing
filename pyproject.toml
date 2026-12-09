@@ -1,0 +1,33 @@
+[project]
+name = "nordlyd-bench"
+version = "0.1.0"
+description = "Benchmark NbAiLab Nordlyd (Dec 2026 preview) vs NB-Whisper on an RTX 4090: accuracy, speed, VRAM"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = [
+    "qwen-asr==0.0.6",          # pins transformers==4.57.6, also used for NB-Whisper
+    "torch>=2.6",
+    "jiwer>=3.0",
+    "soundfile>=0.12",          # bundles libsndfile with mp3 support
+    "scipy",
+    "numpy",
+    "pyarrow",
+    "pandas",
+    "matplotlib",
+    "huggingface_hub>=0.30",
+    "nvidia-ml-py>=12",
+    "tabulate",
+    "flask",                    # bench.serve (already pulled in by qwen-asr)
+]
+
+[project.optional-dependencies]
+vllm = ["qwen-asr[vllm]==0.0.6; platform_machine == 'x86_64'"]
+
+[tool.uv]
+package = false
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",   # local mic testing on Apple Silicon
+]

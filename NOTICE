@@ -1,0 +1,8 @@
+nordlyd-transcription-testing
+Copyright 2026 Benedicte Emilie Brækken
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository includes third_party/nordlyd_inference.py, copyright the National Library of Norway,
+from https://huggingface.co/NbAiLab/nordlyd-asr-qwen17B-dec26preview, licensed under the Apache License,
+Version 2.0 (third_party/NORDLYD_LICENSE).
