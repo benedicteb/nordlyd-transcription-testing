@@ -27,8 +27,8 @@ import numpy as np
 import pandas as pd
 
 from bench.common import ASR_SETS, HEADLINE_SETS, RAW_DIR, RESULTS_DIR, SYSTEMS, read_jsonl
-from bench.normalize import FILLERS, basic, pair, wordforms
-from bench.score import corpus_wer, references, system_style, utt_stats
+from bench.normalize import FILLERS, basic, lenient, pair, wordforms
+from bench.score import _seed, cluster_boot_ci, corpus_wer, references, system_style, utt_stats
 
 KEY_SYSTEMS = ["nordlyd-1.7b-ro", "nb-whisper-large", "whisper-large-v3"]
 PAIRS = [("nordlyd-1.7b-ro", "nb-whisper-large"), ("nordlyd-0.6b-ro", "nb-whisper-medium"),
@@ -144,7 +144,8 @@ def slices(rows, style=None):
 
     def add(name, sub, min_n=10):
         if len(sub) >= min_n:
-            out[name] = 100 * corpus_wer(sub)
+            lo, hi = cluster_boot_ci(sub, _seed(name, len(sub), sub.edits.sum()), n=1000)
+            out[name] = f"{100 * corpus_wer(sub):.1f} [{100 * lo:.0f}–{100 * hi:.0f}]"
 
     for lo, hi in [(0, 2), (2, 5), (5, 10), (10, 20), (20, 999)]:
         add(f"{lo}-{hi if hi < 999 else '∞'} s", df[(df.duration >= lo) & (df.duration < hi)])
@@ -162,6 +163,55 @@ def slices(rows, style=None):
         out["speakers (≥30 words)"] = len(per)
         out["per-speaker WER median [IQR]"] = f"{v.median():.1f} [{v.quantile(.25):.1f}–{v.quantile(.75):.1f}]"
     return out
+
+
+_MARKS = (".", ",", "?")
+
+
+def _tokens(text: str):
+    """[(word, mark after it, capitalised)] on the basic-normalised word sequence."""
+    out = []
+    for tok in re.sub(r"<[^>]+>", " ", text).split():
+        words = basic(tok).split()
+        if not words:
+            continue
+        mark = next((m for m in _MARKS if tok.rstrip("»”\"')").endswith(m)), "")
+        for k, w in enumerate(words):
+            out.append((w, mark if k == len(words) - 1 else "", k == 0 and tok.lstrip("«“\"(")[:1].isupper()))
+    return out
+
+
+def punctuation_casing(rows):
+    """On words aligned as correct: F1 per punctuation mark after the word, and casing accuracy."""
+    tp, fp, fn = Counter(), Counter(), Counter()
+    case_ok = case_n = 0
+    for r in rows:
+        rt, ht = _tokens(r["ref"]), _tokens(r.get("hyp") or "")
+        if not rt or not ht:
+            continue
+        out = jiwer.process_words(" ".join(w for w, _, _ in rt), " ".join(w for w, _, _ in ht))
+        for ch in out.alignments[0]:
+            if ch.type != "equal":
+                continue
+            for k, j in zip(range(ch.ref_start_idx, ch.ref_end_idx), range(ch.hyp_start_idx, ch.hyp_end_idx)):
+                rm, hm = rt[k][1], ht[j][1]
+                if rm and rm == hm:
+                    tp[rm] += 1
+                else:
+                    if hm:
+                        fp[hm] += 1
+                    if rm:
+                        fn[rm] += 1
+                if k > 0:   # sentence-initial capitals are trivial; score mid-sentence casing (names)
+                    case_n += 1
+                    case_ok += rt[k][2] == ht[j][2]
+    res = {}
+    for m in _MARKS:
+        p = tp[m] / max(tp[m] + fp[m], 1)
+        rec = tp[m] / max(tp[m] + fn[m], 1)
+        res[f"F1 '{m}'"] = 100 * 2 * p * rec / max(p + rec, 1e-9)
+    res["casing acc. (mid-sentence)"] = 100 * case_ok / max(case_n, 1)
+    return res
 
 
 def examples(dataset, tag, k=15, seed=0):
@@ -201,8 +251,9 @@ def annotation_sheet(tag, n_utts=100, seed=0):
         rng.shuffle(systems)
         for j, s in enumerate(systems):
             code = f"U{n:03d}-{'ABC'[j]}"
-            sheet.append(dict(code=code, dataset=d, id=r0["id"], audio=r0["audio"], reference=r0["ref"],
-                              hypothesis=hyps[s], category="", notes=""))
+            # normalised text (lowercase, no punctuation) so formatting does not reveal the system
+            sheet.append(dict(code=code, dataset=d, id=r0["id"], audio=r0["audio"], reference=lenient(r0["ref"]),
+                              hypothesis=lenient(hyps[s]), category="", notes=""))
             key.append(dict(code=code, system=s))
     return pd.DataFrame(sheet), pd.DataFrame(key)
 
@@ -266,6 +317,20 @@ def main():
                    "Bokmål-only = in Norsk Ordbank's Bokmål word list but not in the Nynorsk one. in_references_pct "
                    "is the same rate in the references (what the transcribers wrote).", "",
                    pd.DataFrame(rows_out).round(2).to_markdown(index=False), ""]
+
+    pc = []
+    for d in ("fleurs_nb", "samtale_nb"):
+        for s in systems:
+            if system_style(s) == "verbatim" or SYSTEMS[s]["kind"] == "qwen":
+                continue
+            rows = load(s, d, a.tag)
+            if rows:
+                pc.append({"system": s, "dataset": d, **punctuation_casing(rows)})
+    if pc:
+        md += ["## Punctuation and casing against the written references (reading-optimised/default systems)", "",
+               "On words both transcripts share (aligned as correct): F1 for the mark after the word, and accuracy of "
+               "mid-sentence capitalisation (mostly names). FLEURS and NB Samtale orthographic references are "
+               "punctuated and cased.", "", pd.DataFrame(pc).round(1).to_markdown(index=False), ""]
 
     md += ["## Head to head (lenient)", "",
            "Utterance wins/ties/losses, speakers where each system has the lower WER, how many of A's erroneous "

@@ -11,6 +11,10 @@ ASR scoring (corpus-level: total edits / total reference words):
            `sentence_text` and normalised `normsentence_text`). The edit count comes from the best-matching
            reference; the word count (denominator) always from the primary one, so every system is divided by the
            same number.
+  dedup    lenient + immediate repetitions (1-3 words) collapsed on both sides: insensitive to how a system handles
+           repetitions and false starts (sensitivity check; NB Samtale's orthographic references keep them)
+Filler-only references (e.g. "eh") count any output as insertions (0 reference words, all inserted).
+Subsets: "<set>!nooverlap" = NB Samtale segments without overlapping speech (primary comparisons use these).
 Reference style: NB Samtale has an orthographic (written-standard) and a verbatim reference for the same audio.
 Each file is scored against both ("samtale_nb" and "samtale_nb@verbatim"); a system is compared on the style it
 aims for (reading-optimised/default -> orthographic; verbatim systems -> verbatim).
@@ -24,32 +28,38 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
+import shutil
 import sys
 from functools import lru_cache
+from itertools import product
 from pathlib import Path
 
 import jiwer
 import numpy as np
 import pandas as pd
 
-from bench.common import ASR_SETS, PROBE_SETS, RAW_DIR, RESULTS_DIR, SYSTEMS, TRANSLATION_SETS, read_jsonl
-from bench.normalize import basic, lenient, pair
+from bench.common import (ANCHOR_SETS, ASR_SETS, HEADLINE_SETS, INDOMAIN_SETS, PROBE_SETS, RAW_DIR, RESULTS_DIR,
+                          SYSTEMS, TRANSLATION_SETS, read_jsonl)
+from bench.normalize import basic, pair, pair_counted
 
 N_BOOT = 10_000
 N_PERM = 100_000
-SCORINGS = ("strict", "lenient")
+SCORINGS = ("strict", "lenient", "dedup")
 
-# Pre-registered primary comparisons (lenient scoring). Holm correction applies to exactly these.
+# Pre-registered primary comparisons (lenient scoring), frozen by the git tag `preregistration` before the GPU run.
+# Each family at its authors' recommended decoding: Nordlyd greedy (NB's helper), Whisper beam 5 (NB-Whisper card).
+# NB Samtale rows use segments without overlapping speech. Holm correction applies to exactly these rows.
 PRIMARY = [
-    ("nordlyd-1.7b-ro", "nb-whisper-large", "fleurs_nb", "Nordlyd 1.7B vs NB-Whisper large: read speech"),
-    ("nordlyd-1.7b-ro", "nb-whisper-large", "samtale_nb", "… spontaneous Bokmål"),
-    ("nordlyd-1.7b-ro", "nb-whisper-large", "samtale_nn", "… spontaneous Nynorsk"),
-    ("nordlyd-1.7b-vb", "nb-whisper-large-verbatim", "samtale_nb@verbatim", "verbatim vs verbatim, spontaneous"),
-    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nb", "Nordlyd greedy vs NB-Whisper at beam 5"),
-    ("nordlyd-0.6b-ro", "nb-whisper-medium", "fleurs_nb", "size-matched (~0.78B vs ~0.76B): read"),
-    ("nordlyd-0.6b-ro", "nb-whisper-medium", "samtale_nb", "size-matched: spontaneous"),
-    ("nb-whisper-large", "whisper-large-v3", "fleurs_nb", "NB's data vs OpenAI's, same architecture: read"),
-    ("nb-whisper-large", "whisper-large-v3", "samtale_nb", "… spontaneous"),
+    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "fleurs_nb", "Nordlyd 1.7B vs NB-Whisper large: read speech"),
+    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nb!nooverlap", "… spontaneous Bokmål"),
+    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nn!nooverlap", "… spontaneous Nynorsk"),
+    ("nordlyd-1.7b-vb", "nb-whisper-large-verbatim-beam5", "samtale_nb@verbatim!nooverlap",
+     "verbatim vs verbatim, spontaneous Bokmål"),
+    ("nordlyd-0.6b-ro", "nb-whisper-medium-beam5", "fleurs_nb", "size-matched (~0.78B vs ~0.76B): read"),
+    ("nordlyd-0.6b-ro", "nb-whisper-medium-beam5", "samtale_nb!nooverlap", "size-matched: spontaneous"),
+    ("nb-whisper-large-beam5", "whisper-large-v3-beam5", "fleurs_nb", "NB's data vs OpenAI's, same architecture: read"),
+    ("nb-whisper-large-beam5", "whisper-large-v3-beam5", "samtale_nb!nooverlap", "… spontaneous"),
 ]
 # Exploratory pairs, compared on every ASR set both have (both scorings), unadjusted.
 EXPLORATORY = [
@@ -60,6 +70,8 @@ EXPLORATORY = [
     ("nb-whisper-large-beam5", "nb-whisper-large"), ("nordlyd-1.7b-ro-beam5", "nordlyd-1.7b-ro"),
     ("whisper-large-v3-beam5", "whisper-large-v3"), ("nordlyd-1.7b-vb", "nordlyd-1.7b-ro"),
     ("whisper-large-v3-no", "whisper-large-v3"), ("nordlyd-1.7b-ro", "qwen3-asr-1.7b"),
+    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5"), ("nb-whisper-large-beam5", "whisper-large-v3-beam5"),
+    ("qwen3-asr-1.7b-da", "qwen3-asr-1.7b"),
 ]
 
 
@@ -80,10 +92,26 @@ def _edits(ref: str, hyp: str):
     return w.substitutions, w.deletions, w.insertions, c.substitutions + c.deletions + c.insertions
 
 
+_REPEAT = re.compile(r"\b(\w+(?:\s+\w+){0,2})(?:\s+\1\b)+")
+
+
+def dedup(text: str) -> str:
+    """Collapse immediate repetitions of 1-3 words ("som som", "for de som for de som")."""
+    prev = None
+    while prev != text:
+        prev, text = text, _REPEAT.sub(r"\1", text)
+    return text
+
+
+@lru_cache(maxsize=400_000)
 def _norm_pair(ref, hyp, scoring, lang):
+    """(normalised ref, normalised hyp, words rewritten as allowed variants)"""
     if scoring == "strict":
-        return basic(ref), basic(hyp)
-    return pair(ref, hyp, lang)
+        return basic(ref), basic(hyp), 0
+    r, h, n = pair_counted(ref, hyp, lang)
+    if scoring == "dedup":
+        return dedup(r), dedup(h), n
+    return r, h, n
 
 
 def references(row, style=None):
@@ -93,30 +121,50 @@ def references(row, style=None):
     return row["ref"], list(row.get("refs_alt") or [])
 
 
+SUBSETS = {"nooverlap": lambda r: not (r.get("meta") or {}).get("overlap")}
+
+
+def split_label(ds: str):
+    """'samtale_nb@verbatim!nooverlap' -> ('samtale_nb', 'verbatim', 'nooverlap')"""
+    ds, _, subset = ds.partition("!")
+    dataset, _, style = ds.partition("@")
+    return dataset, style or None, subset or None
+
+
+def subset_rows(rows, subset):
+    return [r for r in rows if SUBSETS[subset](r)] if subset else rows
+
+
 def utt_stats(rows, scoring="lenient", style=None) -> pd.DataFrame:
     out = []
     for r in rows:
         primary, alts = references(r, style)
         if not primary:
             continue
-        candidates = [primary] + (alts if scoring == "lenient" else [])
+        candidates = [primary] + (alts if scoring != "strict" else [])
         lang = r.get("lang")
-        best, n_words, n_chars = None, None, None
+        hyp_raw = r.get("hyp") or ""
+        best, n_words, n_chars, rewrites = None, None, None, 0
         for k, ref in enumerate(candidates):
-            nref, nhyp = _norm_pair(ref, r.get("hyp") or "", scoring, lang)
+            nref, nhyp, nrw = _norm_pair(ref, hyp_raw, scoring, lang)
+            if k == 0:   # the denominator always comes from the primary reference
+                n_words, n_chars = len(nref.split()), len(nref)
+                if not nref:   # filler-only reference: any output is inserted
+                    nh = len(nhyp.split())
+                    best, rewrites = (0, 0, nh, len(nhyp)), 0
+                    break
             e = _edits(nref, nhyp)
             if e is None:
                 continue
-            if k == 0:
-                n_words, n_chars = len(nref.split()), len(nref)
             if best is None or sum(e[:3]) < sum(best[:3]):
-                best = e
-        if best is None or not n_words:
+                best, rewrites = e, nrw
+        if best is None:
             continue
         S, D, I, ce = best
-        hyp_words = len(_norm_pair("x", r.get("hyp") or "", scoring, lang)[1].split())
+        hyp_words = len(_norm_pair("x", hyp_raw, scoring, lang)[1].split())
         out.append(dict(id=r["id"], cluster=r.get("cluster") or r["id"], ref_words=n_words, hyp_words=hyp_words,
-                        S=S, D=D, I=I, char_edits=ce, ref_chars=n_chars, is_empty=not (r.get("hyp") or "").strip(),
+                        S=S, D=D, I=I, char_edits=ce, ref_chars=n_chars, rewrites=rewrites,
+                        is_empty=not hyp_raw.strip(),
                         truncated=bool(r.get("truncated")), latency_s=r.get("latency_s"),
                         amortized_latency_s=r.get("amortized_latency_s"), duration=r["duration"],
                         meta=r.get("meta") or {}))
@@ -124,6 +172,7 @@ def utt_stats(rows, scoring="lenient", style=None) -> pd.DataFrame:
     if not df.empty:
         df["edits"] = df.S + df.D + df.I
         df["runaway"] = df.truncated | (df.hyp_words > 2 * df.ref_words + 5)
+        df["clip_wer_capped"] = np.minimum(df.edits / df.ref_words.clip(lower=1), 1.0)   # NB's per_clip_cap_100
     return df
 
 
@@ -167,17 +216,19 @@ def system_style(system):
 
 # ---------------------------------------------------------------- summaries
 
-def asr_rows(rows, system, dataset):
+def asr_rows(rows_all, system, dataset):
     recs = []
-    has_styles = any(r.get("ref_styles") for r in rows[:5])
-    for style in styles_for(rows):
-        rec = dict(dataset=label(dataset, style), ref_style=style or "default",
-                   matched_style=(style == system_style(system)) if has_styles else True)
+    has_styles = any(r.get("ref_styles") for r in rows_all[:5])
+    subsets = [None] + (["nooverlap"] if any((r.get("meta") or {}).get("overlap") for r in rows_all) else [])
+    for style, subset in product(styles_for(rows_all), subsets):
+        rows = subset_rows(rows_all, subset)
+        rec = dict(dataset=label(dataset, style) + (f"!{subset}" if subset else ""), ref_style=style or "default",
+                   subset=subset or "all", matched_style=(style == system_style(system)) if has_styles else True)
         for scoring in SCORINGS:
             df = utt_stats(rows, scoring, style)
             if df.empty:
                 break
-            lo, hi = cluster_boot_ci(df, _seed(system, dataset, style, scoring))
+            lo, hi = cluster_boot_ci(df, _seed(system, dataset, style, subset, scoring))
             rec.update({f"wer_{scoring}": 100 * corpus_wer(df), f"wer_{scoring}_lo": 100 * lo,
                         f"wer_{scoring}_hi": 100 * hi, f"cer_{scoring}": 100 * df.char_edits.sum() / df.ref_chars.sum()})
             if scoring == "lenient":
@@ -185,6 +236,8 @@ def asr_rows(rows, system, dataset):
                 keep = df[~df.runaway]
                 lat, amort = df.latency_s.dropna(), df.amortized_latency_s.dropna()
                 rec.update(n=len(df), clusters=df.cluster.nunique(),
+                           variant_rewrites_per_100=100 * df.rewrites.sum() / tot,
+                           wer_capped_mean=100 * df.clip_wer_capped.mean(),
                            sub=100 * df.S.sum() / tot, dele=100 * df.D.sum() / tot, ins=100 * df.I.sum() / tot,
                            empty=int(df.is_empty.sum()), truncated=int(df.truncated.sum()),
                            runaway=int(df.runaway.sum()),
@@ -282,17 +335,18 @@ def robustness(include_tags=False):
         if backend != "transformers" or (tag and not include_tags):
             continue
         rows = read_jsonl(path)
+        clean_path = RAW_DIR / f"{system}__fleurs_nb__transformers{'__' + tag if tag else ''}.jsonl"
+        if clean_path.exists():   # same clips in every column: only those whose clean version was run
+            clean_rows = {r["id"]: r for r in read_jsonl(clean_path)}
+            rows = [r for r in rows if r["meta"].get("clean_id") in clean_rows]
+            clean = utt_stats([clean_rows[i] for i in sorted({r["meta"]["clean_id"] for r in rows})], "lenient")
+            if not clean.empty:
+                recs.append(dict(system=system, noise="clean", snr_db=None, wer=100 * corpus_wer(clean), n=len(clean)))
         df = utt_stats(rows, "lenient")
         if df.empty:
             continue
         df["noise"] = df.meta.map(lambda m: m.get("noise"))
         df["snr_db"] = df.meta.map(lambda m: m.get("snr_db"))
-        clean_ids = {r["meta"].get("clean_id") for r in rows}
-        clean_path = RAW_DIR / f"{system}__fleurs_nb__transformers{'__' + tag if tag else ''}.jsonl"
-        if clean_path.exists():
-            clean = utt_stats([r for r in read_jsonl(clean_path) if r["id"] in clean_ids], "lenient")
-            if not clean.empty:
-                recs.append(dict(system=system, noise="clean", snr_db=None, wer=100 * corpus_wer(clean), n=len(clean)))
         for (noise, snr), g in df.groupby(["noise", "snr_db"]):
             lo, hi = cluster_boot_ci(g, _seed(system, noise, snr), n=2000)
             recs.append(dict(system=system, noise=noise, snr_db=snr, wer=100 * corpus_wer(g), wer_lo=100 * lo,
@@ -313,29 +367,106 @@ def _ref_token_correct(ref, hyp):
     return rw, ok
 
 
+KW_CONDITIONS = {"transformers": "no prompt", "transformers_kw": "names (incl. the true ones)",
+                 "transformers_kwdistractor": "distractor names"}
+
+
 def keyword_table(include_tags=False):
-    """NPSC keyword prompting: WER and name-word accuracy, no prompt vs the meeting's names vs a distractor list."""
+    """Keyword prompting (NPSC Bokmål, NB Samtale Bokmål): WER and target-word error rate per condition.
+    Targets = the utterance's name words that are in its keyword list (stored at data preparation), scored on
+    the lenient alignment. CI: cluster bootstrap over speakers."""
     recs = []
-    for path in sorted(RAW_DIR.glob("*__npsc_nb__transformers*.jsonl")):
-        system, dataset, backend, tag = parse_name(path)
-        if (tag and not include_tags) or backend not in ("transformers", "transformers_kw", "transformers_kwdistractor"):
+    for dataset in ("npsc_nb", "samtale_nb"):
+        for path in sorted(RAW_DIR.glob(f"*__{dataset}__transformers*.jsonl")):
+            system, _, backend, tag = parse_name(path)
+            if (tag and not include_tags) or backend not in KW_CONDITIONS:
+                continue
+            if not (RAW_DIR / f"{system}__{dataset}__transformers_kw{'__' + tag if tag else ''}.jsonl").exists():
+                continue  # only systems with a keyword run get rows (with their no-prompt baseline)
+            rows = read_jsonl(path)
+            # the same utterances in every condition of this system/dataset
+            sfx = f"__{tag}" if tag else ""
+            common = None
+            for b in KW_CONDITIONS:
+                q = RAW_DIR / f"{system}__{dataset}__{b}{sfx}.jsonl"
+                if q.exists():
+                    ids = {x["id"] for x in read_jsonl(q)}
+                    common = ids if common is None else common & ids
+            rows = [r for r in rows if r["id"] in (common or set())]
+            per = []
+            for r in rows:
+                targets = set(r.get("keyword_targets") or [])
+                if not targets:
+                    continue
+                ref, hyp = pair(r["ref"], r.get("hyp") or "", r.get("lang"))
+                rw, ok = _ref_token_correct(ref, hyp)
+                tot = sum(w in targets for w in rw)
+                err = sum(w in targets and not k for w, k in zip(rw, ok))
+                if tot:
+                    per.append(dict(cluster=r.get("cluster") or r["id"], edits=err, ref_words=tot))
+            t = pd.DataFrame(per)
+            df = utt_stats(rows, "lenient")
+            rec = dict(system=system, dataset=dataset, condition=KW_CONDITIONS[backend], wer=100 * corpus_wer(df),
+                       target_words=int(t.ref_words.sum()) if len(t) else 0)
+            if len(t):
+                lo, hi = cluster_boot_ci(t, _seed(system, dataset, backend, "kw"), n=2000)
+                rec.update(target_word_error=100 * t.edits.sum() / t.ref_words.sum(), lo=100 * lo, hi=100 * hi)
+            recs.append(rec)
+    return pd.DataFrame(recs)
+
+
+def continuation_table(include_tags=False):
+    """Truncated clips (cut at 50-70 %): reference words beyond the cut (+2 words slack) that the output still
+    contains, in order. High values on FLEURS (public FLoRes text) but not on NB Samtale suggest memorised text;
+    high on both suggests a strong language-model prior."""
+    recs = []
+    for dataset in ("fleurs_trunc", "samtale_trunc"):
+        for path in sorted(RAW_DIR.glob(f"*__{dataset}__transformers*.jsonl")):
+            system, _, backend, tag = parse_name(path)
+            if (tag and not include_tags) or backend != "transformers":
+                continue
+            beyond, clips_with, n = 0, 0, 0
+            for r in read_jsonl(path):
+                ref, hyp = pair(r["ref"], r.get("hyp") or "", r.get("lang"))
+                rw, ok = _ref_token_correct(ref, hyp)
+                cut = int(round(r["meta"]["cut_fraction"] * len(rw))) + 2
+                k = sum(ok[cut:])
+                beyond += k
+                clips_with += k >= 3
+                n += 1
+            recs.append(dict(system=system, dataset=dataset, n=n, words_beyond_cut_per_clip=beyond / max(n, 1),
+                             clips_with_3plus_pct=100 * clips_with / max(n, 1)))
+    return pd.DataFrame(recs)
+
+
+def condition_table(dataset, key, include_tags=False):
+    """WER (lenient) per meta[key] condition for a robustness set, next to the same clips clean. Only clips whose
+    clean version was also run are used, so every column covers exactly the same clips."""
+    recs = []
+    for path in sorted(RAW_DIR.glob(f"*__{dataset}__transformers*.jsonl")):
+        system, _, backend, tag = parse_name(path)
+        if backend != "transformers" or (tag and not include_tags):
             continue
-        if not (RAW_DIR / f"{system}__npsc_nb__transformers_kw{'__' + tag if tag else ''}.jsonl").exists():
-            continue  # only systems that have a keyword run get a row (with their no-prompt baseline)
         rows = read_jsonl(path)
-        tot = cor = 0
+        by_set = {}
         for r in rows:
-            names = set(lenient(r.get("keywords") or "").split())
-            ref, hyp = pair(r["ref"], r.get("hyp") or "", "nob")
-            rw, ok = _ref_token_correct(ref, hyp)
-            for w, k in zip(rw, ok):
-                if w in names:
-                    tot += 1
-                    cor += k
-        df = utt_stats(rows, "lenient")
-        recs.append(dict(system=system, condition={"transformers": "no prompt", "transformers_kw": "meeting names",
-                                                   "transformers_kwdistractor": "distractor names"}[backend],
-                         wer=100 * corpus_wer(df), name_words=tot, name_word_error=100 * (1 - cor / tot) if tot else None))
+            by_set.setdefault(r["meta"].get("clean_set", "fleurs_nb"), []).append(r)
+        for cset, rs in sorted(by_set.items()):
+            cpath = RAW_DIR / f"{system}__{cset}__transformers{'__' + tag if tag else ''}.jsonl"
+            if not cpath.exists():
+                continue
+            clean_rows = {r["id"]: r for r in read_jsonl(cpath)}
+            rs = [r for r in rs if r["meta"].get("clean_id") in clean_rows]
+            if not rs:
+                continue
+            clean = utt_stats([clean_rows[i] for i in sorted({r["meta"]["clean_id"] for r in rs})], "lenient")
+            recs.append(dict(system=system, set=cset, condition="clean", wer=100 * corpus_wer(clean), n=len(clean)))
+            df = utt_stats(rs, "lenient")
+            df["cond"] = df.meta.map(lambda m: m.get(key))
+            for cond, g in df.groupby("cond"):
+                lo, hi = cluster_boot_ci(g, _seed(system, dataset, cset, cond), n=2000)
+                recs.append(dict(system=system, set=cset, condition=cond, wer=100 * corpus_wer(g), lo=100 * lo,
+                                 hi=100 * hi, n=len(g)))
     return pd.DataFrame(recs)
 
 
@@ -352,13 +483,19 @@ def holm(pvals):
     return adj
 
 
-def paired(rows_a, rows_b, scoring, style, seed, permutations=0):
+def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway=False, capped=False):
     """Paired cluster statistics on WER(A) - WER(B) over the utterances both have, both divided by the same
-    primary-reference word counts. Bootstrap CI; optional sign-flip permutation p-value."""
+    primary-reference word counts. Bootstrap CI; optional sign-flip permutation p-value.
+    exclude_runaway: drop utterances where either system ran away. capped: mean per-clip WER capped at 100 %
+    (NB's per_clip_cap_100) instead of corpus WER."""
     da, db = utt_stats(rows_a, scoring, style), utt_stats(rows_b, scoring, style)
     m = da.merge(db, on=["id", "cluster"], suffixes=("_a", "_b"))
     if len(m) != len(da) or len(m) != len(db):
         print(f"  warning: unequal n ({len(da)} vs {len(db)}); using the {len(m)} shared utterances", file=sys.stderr)
+    if exclude_runaway:
+        m = m[~(m.runaway_a | m.runaway_b)]
+    if capped:   # per-clip mean: each clip weighs 1, edits = capped clip WER
+        m = m.assign(edits_a=m.clip_wer_capped_a, edits_b=m.clip_wer_capped_b, ref_words_a=1.0)
     g = m.groupby("cluster")[["edits_a", "edits_b", "ref_words_a"]].sum()
     ea, eb, w = g.edits_a.to_numpy(float), g.edits_b.to_numpy(float), g.ref_words_a.to_numpy(float)
     point = 100 * (ea.sum() - eb.sum()) / w.sum()
@@ -389,15 +526,28 @@ def _file(system, dataset, sfx, backend="transformers"):
 def comparisons(tag=""):
     sfx = f"__{tag}" if tag else ""
     prim = []
+    sens = []
     for a, b, ds, q in PRIMARY:
-        dataset, _, style = ds.partition("@")
+        dataset, style, subset = split_label(ds)
         ra, rb = _file(a, dataset, sfx), _file(b, dataset, sfx)
         if ra is None or rb is None:
             prim.append(dict(A=a, B=b, dataset=ds, question=q, status="missing"))
             continue
+        ra, rb = subset_rows(ra, subset), subset_rows(rb, subset)
         prim.append(dict(A=a, B=b, dataset=ds, question=q, status="ok",
-                         **paired(ra, rb, "lenient", style or None, _seed(a, b, ds), permutations=N_PERM)))
+                         **paired(ra, rb, "lenient", style, _seed(a, b, ds), permutations=N_PERM)))
+        # sensitivity: does the sign survive every scoring?
+        row = dict(A=a, B=b, dataset=ds)
+        for scoring in SCORINGS:
+            r = paired(ra, rb, scoring, style, _seed(a, b, ds, scoring))
+            row[scoring] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
+        r = paired(ra, rb, "lenient", style, _seed(a, b, ds, "norun"), exclude_runaway=True)
+        row["lenient, no runaway in either"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
+        r = paired(ra, rb, "lenient", style, _seed(a, b, ds, "cap"), capped=True)
+        row["capped per-clip mean"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
+        sens.append(row)
     prim = pd.DataFrame(prim)
+    sens = pd.DataFrame(sens)
     if "p_perm" in prim:
         ok = prim.p_perm.notna()
         prim.loc[ok, "p_holm"] = holm(prim.loc[ok, "p_perm"].to_numpy())
@@ -429,10 +579,10 @@ def comparisons(tag=""):
                      _seed(system, dataset, backend))
         parity.append(dict(system=system, dataset=dataset, engine_b=backend, n=rec["n"],
                            identical_pct=100 * same, diff_b_minus_a=-rec["diff"], lo=-rec["hi"], hi=-rec["lo"]))
-    return prim, expl, pd.DataFrame(parity)
+    return prim, expl, pd.DataFrame(parity), sens
 
 
-def comparisons_md(prim, expl, parity):
+def comparisons_md(prim, expl, parity, sens=None):
     lines = ["# Comparisons", "",
              "## Primary (pre-registered, lenient scoring)", "",
              "diff = WER(A) − WER(B) in percentage points (negative = A better), paired over the same utterances "
@@ -448,6 +598,12 @@ def comparisons_md(prim, expl, parity):
         lines += [t[[c for c in cols if c in t]].round({"p_perm": 5, "p_holm": 5}).to_markdown(index=False), ""]
     elif not prim.empty:
         lines += [prim.to_markdown(index=False), ""]
+    if sens is not None and not sens.empty:
+        lines += ["## Sensitivity of the primary comparisons (diff in pp, 95% CI)", "",
+                  "Does each primary result keep its sign under every scoring? strict = basic normaliser, primary "
+                  "reference; lenient = headline; dedup = lenient with repetitions collapsed on both sides; no runaway = "
+                  "utterances where either system ran away removed; capped = mean per-clip WER capped at 100 %.", "",
+                  sens.to_markdown(index=False), ""]
     if not expl.empty:
         t = expl.copy()
         t["diff (95% CI)"] = t.apply(lambda r: f"{r['diff']:+.2f} [{r.lo:+.2f}, {r.hi:+.2f}]", axis=1)
@@ -473,25 +629,35 @@ def _pivot(df, value, lo=None, hi=None, fmt="{:.2f}"):
     return df.assign(cell=cell).pivot_table(index="system", columns="dataset", values="cell", aggfunc="first")
 
 
-def to_markdown(df, provenance, rob, kw):
+def to_markdown(df, provenance, rob, kw, chan=None, cont=None):
     shas = sorted({s for s, _ in provenance if s})
     dirty = any(d for _, d in provenance)
     out = ["# Results", ""]
     if len(shas) > 1 or dirty:
         out += [f"> **Provenance warning:** results come from {len(shas)} code version(s) {shas}"
                 + (" and some from uncommitted code" if dirty else "") + ". See each .meta.json.", ""]
-    out += ["Headline sets: FLEURS (read) and NB Samtale (spontaneous; Bokmål and Nynorsk). NPSC is in-domain and "
-            "plausibly seen in training by both NB families; NST anchors NB's own reported numbers. "
-            "`@verbatim` = scored against NB Samtale's verbatim reference (for verbatim systems). "
-            "Lenient scoring is the headline (see score.py); strict below. 95% CIs: cluster bootstrap.", ""]
-    asr = df[(df.backend == "transformers") & df.base_dataset.isin(ASR_SETS) & df.wer_lenient.notna()]
+    out += ["Main sets: FLEURS (public read sentences, few readers) and NB Samtale (spontaneous; Bokmål and Nynorsk; "
+            "**NB-anchored**: its test speakers and recordings also occur in its train split and its references were "
+            "corrected from NB ASR drafts). NPSC is in-domain and plausibly seen in training by both NB families; NST "
+            "anchors NB's own reported numbers. `!nooverlap` = NB Samtale without overlapping speech. Each system is "
+            "shown against its own transcription style (orthographic, or `@verbatim` for verbatim systems). Lenient "
+            "scoring is the headline; strict and dedup below. 95% CIs: cluster bootstrap.", ""]
+    main_sets = HEADLINE_SETS + INDOMAIN_SETS + ANCHOR_SETS
+    asr = df[(df.backend == "transformers") & df.base_dataset.isin(main_sets) & df.wer_lenient.notna()
+             & df.matched_style.fillna(True).astype(bool)]
     if not asr.empty:
         out += ["## WER %, lenient (95% CI), batch 1, transformers", "",
                 _pivot(asr, "wer_lenient", "wer_lenient_lo", "wer_lenient_hi").to_markdown(), ""]
         out += ["## WER %, strict (95% CI)", "", _pivot(asr, "wer_strict", "wer_strict_lo", "wer_strict_hi").to_markdown(), ""]
+        out += ["## WER %, dedup (lenient with repetitions collapsed on both sides)", "",
+                _pivot(asr, "wer_dedup", "wer_dedup_lo", "wer_dedup_hi").to_markdown(), ""]
+        out += ["## Spelling-variant rewrites by the lenient scorer (per 100 reference words)", "",
+                "How often an output word was accepted as an Ordbank-listed variant of the aligned reference word. "
+                "Large differences between systems mean the lenient scorer matters for that system.", "",
+                _pivot(asr, "variant_rewrites_per_100").to_markdown(), ""]
         out += ["## CER %, lenient", "", _pivot(asr, "cer_lenient").to_markdown(), ""]
         cols = ["system", "dataset", "n", "clusters", "sub", "dele", "ins", "empty", "truncated", "runaway",
-                "wer_lenient", "wer_lenient_ex_own_runaway"]
+                "wer_lenient", "wer_capped_mean", "wer_lenient_ex_own_runaway"]
         out += ["## Error breakdown (lenient, % of reference words) and failure counts", "",
                 "wer_lenient_ex_own_runaway drops each system's own runaway utterances, so it is not paired across systems.", "",
                 asr[cols].round(2).to_markdown(index=False), ""]
@@ -506,7 +672,8 @@ def to_markdown(df, provenance, rob, kw):
         if not det.empty:
             out += ["## Base Qwen3-ASR (sanity check): detected language (top 3)", "",
                     det[["system", "dataset", "detected_languages"]].to_markdown(index=False), ""]
-    other = df[(df.backend != "transformers") & df.base_dataset.isin(ASR_SETS) & ~df.backend.str.contains("kw")]
+    other = df[(df.backend != "transformers") & df.base_dataset.isin(main_sets) & ~df.backend.str.contains("kw")
+               & (df.subset.fillna("all") == "all")]
     if not other.empty:
         out += ["## Other engines and batch sizes", "",
                 "vLLM: whole set submitted at once (continuous batching, max_num_seqs=32); NVML = its reserved pool. "
@@ -522,14 +689,30 @@ def to_markdown(df, provenance, rob, kw):
         piv = rob.pivot_table(index="system", columns="cond", values="wer", aggfunc="first").round(1)[order]
         out += ["## Robustness: lenient WER % on 120 FLEURS sentences with music / noise / English babble", "",
                 piv.to_markdown(), ""]
+    if chan is not None and not chan.empty:
+        order = ["clean", "telephone", "opus12k", "mp3_16k", "reverb"]
+        for cset, g in chan.groupby("set"):
+            piv = g.pivot_table(index="system", columns="condition", values="wer", aggfunc="first").round(1)
+            out += [f"## Channel degradation on {cset} (lenient WER %)", "",
+                    "telephone = 300-3400 Hz + 8 kHz G.711 mu-law; opus12k / mp3_16k = 12 / 16 kbit/s codecs; "
+                    "reverb = synthetic room, RT60 0.6 s. CIs in channel.csv.", "",
+                    piv[[c for c in order if c in piv.columns]].to_markdown(), ""]
+    if cont is not None and not cont.empty:
+        out += ["## Continuation test: does the decoder write text the audio does not contain?", "",
+                "Clips cut at 50-70 % of their length, scored against the full reference: reference words beyond the "
+                "cut (+2 words slack) that the output still contains. FLEURS sentences are public (FLoRes) text; NB "
+                "Samtale is the control. Near zero = the system transcribes what it hears.", "",
+                cont.round(2).to_markdown(index=False), ""]
     pad = df[(df.base_dataset == "fleurs_padded") & (df.backend.isin(["transformers", "ct2"]))]
     if not pad.empty:
         out += ["## Long silences around speech (fleurs_padded): insertions = hallucinated words", "",
                 pad[["system", "backend", "n", "wer_lenient", "ins", "runaway"]].round(2).to_markdown(index=False), ""]
     if not kw.empty:
-        out += ["## Keyword prompting on NPSC Bokmål (names of the meeting's speakers)", "",
-                "name_word_error: % of reference words that belong to the meeting's speaker names and are not "
-                "recognised exactly. Distractor = equally many names from another meeting.", "",
+        out += ["## Keyword prompting (NPSC Bokmål: speaker names; NB Samtale Bokmål: capitalised words per recording)", "",
+                "Each utterance gets 8 entries: the names it contains plus fillers from the same meeting/recording; "
+                "distractor = as many entries from elsewhere. target_word_error: % of the utterance's name words "
+                "(those in its list) not recognised exactly; 95% CI over speakers. Nordlyd: keywords as system text; "
+                "Whisper: as its previous-text prompt.", "",
                 kw.round(2).to_markdown(index=False), ""]
     tr = df[df.base_dataset.isin(TRANSLATION_SETS)]
     if not tr.empty:
@@ -563,15 +746,21 @@ def main():
         raise SystemExit(f"mixed or uncommitted code versions in results: {shas}")
     suffix = "_with_tags" if a.include_tags else ""
     rob, kw = robustness(a.include_tags), keyword_table(a.include_tags)
+    chan, cont = condition_table("channel", "condition", a.include_tags), continuation_table(a.include_tags)
     df.to_csv(RESULTS_DIR / f"summary{suffix}.csv", index=False)
-    rob.to_csv(RESULTS_DIR / f"robustness{suffix}.csv", index=False)
-    kw.to_csv(RESULTS_DIR / f"keywords{suffix}.csv", index=False)
-    md = to_markdown(df, provenance, rob, kw)
+    for name, t in (("robustness", rob), ("keywords", kw), ("channel", chan), ("continuation", cont)):
+        t.to_csv(RESULTS_DIR / f"{name}{suffix}.csv", index=False)
+    from bench.common import DATA_DIR
+    for f in ("FINGERPRINT.json", "REVISIONS.json"):   # which data the results were computed on
+        if (DATA_DIR / f).exists():
+            shutil.copy(DATA_DIR / f, RESULTS_DIR / f"data_{f.lower()}")
+    md = to_markdown(df, provenance, rob, kw, chan, cont)
     (RESULTS_DIR / f"summary{suffix}.md").write_text(md)
-    prim, expl, parity = comparisons(tag=a.comparisons_tag)
+    prim, expl, parity, sens = comparisons(tag=a.comparisons_tag)
     for name, t in (("comparisons_primary", prim), ("comparisons_exploratory", expl), ("parity", parity)):
         t.to_csv(RESULTS_DIR / f"{name}{suffix}.csv", index=False)
-    cmp_md = comparisons_md(prim, expl, parity)
+    sens.to_csv(RESULTS_DIR / f"comparisons_sensitivity{suffix}.csv", index=False)
+    cmp_md = comparisons_md(prim, expl, parity, sens)
     (RESULTS_DIR / f"comparisons{suffix}.md").write_text(cmp_md)
     print(md)
     print(cmp_md)

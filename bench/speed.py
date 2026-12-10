@@ -1,9 +1,10 @@
 """Latency, real-time factor, peak VRAM and long-form WER vs. audio length, batch size 1.
 
-Long clips are concatenations of FLEURS test clips (0.3 s silence between them), so each has a reference.
+Long clips are concatenations of consecutive NB Samtale turns from one recording (no overlapping speech; 0.3 s gaps),
+falling back to the next recording when one runs out; --source fleurs uses FLEURS clips instead (reader switches
+every ~10 s). Every clip has a reference.
 Every target length gets several different concatenations (--variants) and each clip never exceeds its target
 (so the "30 s" clip fits in one Whisper window). Points are labelled by actual duration.
-The clips switch reader every ~10 s, so they test length, not realistic long recordings.
 Long-form strategies differ by family and are each the authors' recommended one: Nordlyd decodes up to
 20 min in one pass (NB's helper; same on vLLM); base Qwen3-ASR decodes in one pass below 1200 s; Whisper in
 transformers uses chunk_length_s=28 with timestamps, chunks batched by 8 (NB-Whisper card); Whisper in
@@ -41,9 +42,12 @@ DEFAULT_SYSTEMS = ["nordlyd-1.7b-ro", "nordlyd-0.6b-ro", "qwen3-asr-1.7b", "nb-w
                    "nb-whisper-large-distil-turbo-beta", "nb-whisper-medium", "whisper-large-v3-turbo"]
 
 
-def build_clips(lengths, variants):
+def build_clips(lengths, variants, source="samtale_nb"):
     """Deterministic concatenations: duration in [0.85·L, L], different starting offsets per variant."""
-    rows = load_manifest("fleurs_nb")
+    rows = load_manifest(source)
+    if source.startswith("samtale"):   # conversation order: recording, then segment start time; no overlap
+        rows = sorted((r for r in rows if not r["meta"].get("overlap")),
+                      key=lambda r: (r["meta"]["source_file"], r["id"]))
     gap = np.zeros(int(0.3 * SR), dtype=np.float32)
     out_dir = DATA_DIR / "speed"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -67,7 +71,7 @@ def build_clips(lengths, variants):
                 continue
             seen.add(tuple(ids))
             audio = np.concatenate(parts)
-            path = out_dir / f"concat_{L}s_v{v}.wav"
+            path = out_dir / f"{source}_{L}s_v{v}.wav"
             sf.write(path, audio, SR, subtype="PCM_16")
             clips.append(dict(target_s=L, variant=v, duration=len(audio) / SR, ref=" ".join(refs), audio=audio))
     return clips
@@ -85,7 +89,8 @@ def done_keys(path):
         for line in open(path, encoding="utf-8"):
             if line.strip():
                 r = json.loads(line)
-                keys.add((r["system"], r.get("backend", "transformers"), r["target_s"], r.get("variant", 0)))
+                keys.add((r["system"], r.get("backend", "transformers"), r.get("source", "fleurs_nb"), r["target_s"],
+                          r.get("variant", 0)))
     return keys
 
 
@@ -98,11 +103,12 @@ def main():
     p.add_argument("--reps", type=int, default=3, help="timed repetitions per clip (median reported)")
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--dtype", default=None)
+    p.add_argument("--source", choices=["samtale_nb", "fleurs_nb"], default="samtale_nb")
     p.add_argument("--out", default=str(RESULTS_DIR / "speed.jsonl"))
     a = p.parse_args()
 
     import torch
-    clips = build_clips(a.lengths, a.variants)
+    clips = build_clips(a.lengths, a.variants, a.source)
     print("clips:", ", ".join(f"{c['duration']:.0f}s" for c in clips))
     done = done_keys(a.out)
     out = open(a.out, "a", encoding="utf-8")
@@ -112,7 +118,7 @@ def main():
         if a.backend not in BACKENDS[SYSTEMS[system]["kind"]]:
             print(f"skip {system}: backend {a.backend} not available")
             continue
-        todo = sorted((c for c in clips if (system, a.backend, c["target_s"], c["variant"]) not in done),
+        todo = sorted((c for c in clips if (system, a.backend, a.source, c["target_s"], c["variant"]) not in done),
                       key=lambda c: c["duration"])
         if not todo:
             print(f"skip {system} ({a.backend}): all clips done")
@@ -130,8 +136,9 @@ def main():
                 if torch.cuda.is_available():
                     torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
                 base = dict(system=system, backend=a.backend, target_s=c["target_s"], variant=c["variant"],
-                            duration=c["duration"], env=env)
+                            duration=c["duration"], source=a.source, env=env)
                 try:
+                    model.transcribe([c["audio"]], "nob")   # untimed pass: compile kernels for this length
                     with VramSampler() as v:
                         for _ in range(a.reps):
                             if torch.cuda.is_available():

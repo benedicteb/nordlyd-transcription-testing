@@ -11,13 +11,15 @@ lenient(text, lang)  (lenient scoring, applied before the variant step in pair()
   - basic, plus: drop filled pauses (eh, øh, ehm, ...), join hyphenated compounds ("e-post" == "epost"),
     expand common abbreviations (bl.a., f.eks., ca., kl., %, mill., ...)
 
-pair(ref, hyp, lang)  (lenient scoring): lenient() on both, then *reference-guided variant matching*: a hypothesis
-  word that Norsk Ordbank lists with the same lemma and the same inflection (ignoring grammatical gender) as a
-  word in this utterance's reference is rewritten to that reference word. This accepts officially allowed parallel
-  forms (styrka/styrket, blei/ble, boka/boken, trekkja/trekkje), only within the written standard of the test set
-  (Bokmål table for nob, Nynorsk table for nno): Bokmål in a Nynorsk transcript stays an error. It never chains
-  (no transitive closure), so homographs cannot merge unrelated words. Two narrow extra rules cover valid
-  spellings that Ordbank files under separate lemmas: Bokmål fram-/frem- (framtida/fremtiden) and Nynorsk me/vi.
+pair(ref, hyp, lang)  (lenient scoring): lenient() on both, align them, and for every *aligned substitution pair*
+  accept the hypothesis word if Norsk Ordbank lists both words with the same lemma and the same full tag (part of
+  speech and inflection), where only masculine and feminine are merged (Bokmål allows both for most feminine
+  nouns: boka/boken). Neuter stays distinct, so stort≠stor, et≠en, mitt≠min, nn var≠vart. This accepts officially
+  allowed parallel forms (styrka/styrket, blei/ble, boka/boken, trekkja/trekkje), only within the written standard
+  of the test set (Bokmål table for nob, Nynorsk for nno): Bokmål in a Nynorsk transcript stays an error.
+  Deterministic (no set iteration) and position-bound (a word is only compared with the reference word it is aligned
+  to). Two narrow extra rules cover valid spellings Ordbank files under separate lemmas: Bokmål fram-/frem-
+  (framtida/fremtiden) and Nynorsk me/vi. pair_counted() also returns how many words were rewritten.
   Ordbank tables: data/ordbank/, built by
   `python -m bench.data --sets ordbank` (Norsk Ordbank, Språkbanken / UiB and Språkrådet, CC BY 4.0).
   Without the tables, pair() falls back to lenient() alone and says so once.
@@ -42,7 +44,8 @@ _DIGIT_GROUPS = re.compile(r"(?<!\d)(\d{1,3})((?:[ .  ]\d{3})+)(?![\d])")
 _HYPHEN_JOIN = re.compile(r"(?<=\w)-(?=\w)")
 _ACCENTS = str.maketrans({"é": "e", "è": "e", "ê": "e", "ó": "o", "ô": "o"})
 
-FILLERS = {"eh", "ehm", "eeh", "eee", "ee", "øh", "øhm", "øøh", "hm", "hmm", "mhm", "ehh", "æh", "æhm"}
+FILLERS = {"eh", "ehm", "eeh", "eee", "ee", "øh", "øhm", "øøh", "hm", "hmm", "mhm", "ehh", "æh", "æhm",
+           "emm", "emmm", "em", "mmm", "mmmm", "eeeh", "ehe"}
 
 # Abbreviations as they look after basic() (punctuation -> space), expanded on both sides.
 ABBREVIATIONS = {"bl a": "blant annet", "f eks": "for eksempel", "ca": "cirka", "osv": "og så videre",
@@ -108,51 +111,51 @@ def wordforms(lang: str) -> frozenset | None:
         return frozenset(json.load(f))
 
 
-def pair(ref: str, hyp: str, lang: str | None) -> tuple[str, str]:
-    """Lenient-normalise both and rewrite hypothesis words that are allowed variants of a reference word."""
+def _variant(h: str, r: str, index: dict, lang: str, forms) -> bool:
+    if index.get(h, set()) & index.get(r, set()):
+        return True
+    for a, b in _WORD_VARIANTS.get(lang, []):
+        if {h, r} == {a, b}:
+            return True
+    for a, b in _PREFIX_VARIANTS.get(lang, []):
+        for x, y in ((a, b), (b, a)):
+            if h.startswith(x) and h in forms:
+                alt = y + h[len(x):]
+                if alt in forms and (alt == r or index.get(alt, set()) & index.get(r, set())):
+                    return True
+    return False
+
+
+def pair_counted(ref: str, hyp: str, lang: str | None) -> tuple[str, str, int]:
+    """(normalised ref, normalised hyp with accepted variants rewritten, number of rewritten words)."""
+    import jiwer
+
     r, h = lenient(ref, lang), lenient(hyp, lang)
     index = variant_index(lang) if lang in ("nob", "nno") else None
-    if not index or not h:
-        return r, h
-    ref_words = set(r.split())
-    by_key = {}
-    for w in ref_words:
-        for k in index.get(w, ()):
-            by_key.setdefault(k, w)
+    if not index or not h or not r:
+        return r, h, 0
     forms = wordforms(lang) or frozenset()
-    out = []
-    for w in h.split():
-        if w in ref_words:
-            out.append(w)
+    out = jiwer.process_words(r, h)
+    rw, hw = out.references[0], list(out.hypotheses[0])
+    n = 0
+    for ch in out.alignments[0]:
+        if ch.type != "substitute":
             continue
-        match = next((by_key[k] for k in index.get(w, ()) if k in by_key), None)
-        if match is None:
-            match = _cross_lemma(w, ref_words, by_key, index, lang, forms)
-        out.append(match or w)
-    return r, " ".join(out)
+        for k, j in zip(range(ch.ref_start_idx, ch.ref_end_idx), range(ch.hyp_start_idx, ch.hyp_end_idx)):
+            if _variant(hw[j], rw[k], index, lang, forms):
+                hw[j] = rw[k]
+                n += 1
+    return r, " ".join(hw), n
+
+
+def pair(ref: str, hyp: str, lang: str | None) -> tuple[str, str]:
+    r, h, _ = pair_counted(ref, hyp, lang)
+    return r, h
 
 
 # Spellings Ordbank files under separate lemmas although both are valid in the same written standard.
 _PREFIX_VARIANTS = {"nob": [("frem", "fram")], "nno": []}
 _WORD_VARIANTS = {"nob": [], "nno": [("vi", "me")]}
-
-
-def _cross_lemma(w, ref_words, by_key, index, lang, forms):
-    for a, b in _WORD_VARIANTS.get(lang, []):
-        for x, y in ((a, b), (b, a)):
-            if w == x and y in ref_words:
-                return y
-    for a, b in _PREFIX_VARIANTS.get(lang, []):
-        for x, y in ((a, b), (b, a)):
-            if w.startswith(x):
-                alt = y + w[len(x):]
-                if alt in ref_words and alt in forms and w in forms:
-                    return alt
-                # the prefix-swapped form may itself be an inflectional variant of a reference word
-                hit = next((by_key[k] for k in index.get(alt, ()) if k in by_key), None)
-                if hit and alt in forms and w in forms:
-                    return hit
-    return None
 
 
 NORMALIZERS = {"basic": basic, "no_fillers": no_fillers, "lenient": lenient}

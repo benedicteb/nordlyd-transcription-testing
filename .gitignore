@@ -9,3 +9,5 @@ mic/recordings/
 # smoke-test artefacts (./scripts/run_all.sh smoke)
 results/**/*smoke*
 results/*_with_tags.*
+# large source archives (e.g. MUSAN, fetched by hand)
+*.tar.gz

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the benchmark phases. Default: all of them (est. 7-9 h on an RTX 4090; most of it is `eval`).
+# Run the benchmark phases. Default: all of them (est. 9-11 h on an RTX 4090; most of it is `eval`).
 #   ./scripts/run_all.sh                    # eval keywords prod ct2 throughput vllm speed report
 #   ./scripts/run_all.sh smoke              # every code path on a few clips (~20 min incl. CT2 conversion)
 #   ./scripts/run_all.sh eval report        # just some phases
@@ -33,11 +33,11 @@ for phase in "${phases[@]}"; do
   case $phase in
     smoke)
       S="--tag smoke --overwrite"
-      run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-medium qwen3-asr-0.6b --limit 4 $S
-      run smoke $PY -m bench.run_eval --systems nordlyd-1.7b-ro-beam5 nb-whisper-large-beam5 --datasets fleurs_nb --limit 3 $S
+      run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-medium qwen3-asr-1.7b-da --limit 4 $S
+      run smoke $PY -m bench.run_eval --systems nordlyd-1.7b-ro-beam5 nb-whisper-medium-beam5 --datasets fleurs_nb --limit 3 $S
       run smoke $PY -m bench.run_eval --systems nordlyd-1.7b-ro-vad --datasets noise_probe fleurs_padded --limit 4 $S
-      run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-large --force-datasets npsc_nb --limit 4 \
-        --keywords-field keywords $S
+      run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-large --force-datasets npsc_nb samtale_nb \
+        --limit 4 --keywords-field keywords $S
       run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-medium --datasets fleurs_nb --limit 8 --batch-size 8 $S
       run smoke $PY -m bench.run_eval --backend ct2 --systems nb-whisper-medium nb-whisper-large-prod \
         --force-datasets fleurs_nb noise_probe --limit 5 $S
@@ -53,9 +53,10 @@ for phase in "${phases[@]}"; do
       run smoke $PY -m bench.analyze --tag smoke ;;
     eval)        # every system on its sets (bench/common.py), batch 1, transformers
       run eval $PY -m bench.run_eval ;;
-    keywords)    # NPSC Bokmål with the meeting's speaker names as context, and a distractor list
+    keywords)    # per-utterance name lists (true names + fillers) and equally long distractor lists
       for f in keywords keywords_distractor; do
-        run keywords $PY -m bench.run_eval --systems "${KW_SYSTEMS[@]}" --force-datasets npsc_nb --keywords-field $f
+        run keywords $PY -m bench.run_eval --systems "${KW_SYSTEMS[@]}" --force-datasets npsc_nb samtale_nb \
+          --keywords-field $f
       done ;;
     prod)        # Whisper as deployed (faster-whisper defaults incl. VAD); Nordlyd + VAD runs in `eval`
       run prod $PY -m bench.run_eval --backend ct2 --systems nb-whisper-large-prod whisper-large-v3-prod ;;

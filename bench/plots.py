@@ -29,8 +29,8 @@ ORDER = ["nordlyd-1.7b-ro", "nordlyd-1.7b-ro-beam5", "nordlyd-1.7b-vb", "nordlyd
 # within a family, line style separates sizes on line charts (largest = solid)
 DASHES = ["-", (0, (5, 2)), (0, (2, 2)), (0, (6, 2, 1, 2)), (0, (1, 1)), (0, (8, 3))]
 SHORT = {"nb-whisper-large-distil-turbo-beta": "nb-whisper-turbo", "nb-whisper-large-verbatim": "nb-whisper-large-vb"}
-DATASET_LABEL = {"fleurs_nb": "FLEURS (Bokmål, read)", "samtale_nb": "NB Samtale (Bokmål, spontaneous)",
-                 "samtale_nn": "NB Samtale (Nynorsk, spontaneous)", "npsc_nb": "NPSC (Bokmål, parliament)",
+DATASET_LABEL = {"fleurs_nb": "FLEURS (Bokmål, read)", "samtale_nb": "NB Samtale (Bokmål, spont., no overlap)",
+                 "samtale_nn": "NB Samtale (Nynorsk, spont., no overlap)", "npsc_nb": "NPSC (Bokmål, parliament)",
                  "npsc_nn": "NPSC (Nynorsk, parliament)", "nst": "NST (Bokmål, read, close/distant mic)"}
 HEADLINE = ["fleurs_nb", "samtale_nb", "samtale_nn"]
 SECONDARY = ["npsc_nb", "npsc_nn", "nst"]
@@ -353,6 +353,9 @@ def main():
             bar_chart(pr, "clips_with_output_pct", None, None, "% of non-speech clips with any output (lower is better)",
                       "Hallucination on silence and noise (96 synthetic clips)", "hallucination_noise_probe")
         df = df[df.base_dataset.isin(HEADLINE + SECONDARY) & df.matched_style.fillna(True).astype(bool)].copy()
+        # NB Samtale without overlapping speech (as in the primary comparisons); other sets: all utterances
+        is_samtale = df.base_dataset.str.startswith("samtale")
+        df = df[(is_samtale & (df.subset == "nooverlap")) | (~is_samtale & (df.subset.fillna("all") == "all"))]
         df["dataset"] = df.base_dataset   # each system against its own style (orthographic / verbatim)
         # headline accuracy = lenient scoring (see score.py)
         df["wer"], df["wer_lo"], df["wer_hi"] = df.wer_lenient, df.wer_lenient_lo, df.wer_lenient_hi

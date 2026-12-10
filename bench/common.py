@@ -13,11 +13,14 @@ RESULTS_DIR = Path(os.environ.get("NB_RESULTS_DIR", ROOT / "results"))
 RAW_DIR = RESULTS_DIR / "raw"
 
 # Speech recognition sets, scored with WER/CER (score.py). Roles:
-HEADLINE_SETS = ["fleurs_nb", "samtale_nb", "samtale_nn"]   # not known to be in NB's training data
+# Main sets. FLEURS: public read sentences (FLoRes text; few readers). NB Samtale: spontaneous, but NB-anchored
+# (its test speakers and recordings also occur in its train split; references corrected from NB ASR drafts).
+HEADLINE_SETS = ["fleurs_nb", "samtale_nb", "samtale_nn"]
 INDOMAIN_SETS = ["npsc_nb", "npsc_nn"]                      # parliament; plausibly seen by both NB families
 ANCHOR_SETS = ["nst"]                                       # NB reports NST numbers on its cards
-ROBUSTNESS_SETS = ["fleurs_noisy", "fleurs_padded"]         # FLEURS + music/noise/babble; + long silences
-ASR_SETS = HEADLINE_SETS + INDOMAIN_SETS + ANCHOR_SETS + ROBUSTNESS_SETS
+ROBUSTNESS_SETS = ["fleurs_noisy", "fleurs_padded", "channel"]  # interference; long silences; codecs/reverb
+CONTINUATION_SETS = ["fleurs_trunc", "samtale_trunc"]       # cut clips: does the decoder continue the text?
+ASR_SETS = HEADLINE_SETS + INDOMAIN_SETS + ANCHOR_SETS + ROBUSTNESS_SETS + CONTINUATION_SETS
 TRANSLATION_SETS = ["fleurs_nb2en"]                          # Norwegian speech -> English text (chrF/BLEU)
 PROBE_SETS = ["noise_probe"]                                 # no speech: every output word is a hallucination
 DATASETS = ASR_SETS + TRANSLATION_SETS + PROBE_SETS
@@ -57,10 +60,11 @@ PARAMS_M = {
 #   beams:    beam width (default 1 = greedy, used everywhere unless stated)
 #   vad:      Nordlyd only: run Silero VAD first and decode only the detected speech (as faster-whisper does)
 #   lang_map: override the language token, e.g. {"nno": "nob"} = ask Whisper for "no" on Nynorsk sets
+#   force_language: base Qwen3-ASR only: force this (supported) language instead of auto-detection
 #   datasets: which sets the system is run on by default
 _CORE = HEADLINE_SETS + INDOMAIN_SETS + ANCHOR_SETS
 _BEHAVIOUR = PROBE_SETS + ["fleurs_padded"]
-_ALL_RO = _CORE + _BEHAVIOUR + TRANSLATION_SETS + ["fleurs_noisy"]
+_ALL_RO = _CORE + _BEHAVIOUR + TRANSLATION_SETS + ["fleurs_noisy", "channel"] + CONTINUATION_SETS
 SYSTEMS = {
     "nordlyd-1.7b-ro": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", datasets=_ALL_RO),
     "nordlyd-1.7b-vb": dict(kind="nordlyd", model="nordlyd-1.7b", style="verbatim", datasets=_CORE),
@@ -74,16 +78,20 @@ SYSTEMS = {
     # the way its authors intend, language auto-detected). Nordlyd starts from NB's custom-tokenizer copy of it.
     "qwen3-asr-1.7b": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b",
                            datasets=["fleurs_nb", "samtale_nb", "npsc_nb"] + PROBE_SETS),
-    "qwen3-asr-0.6b": dict(kind="qwen", family="qwen", model="qwen3-asr-0.6b",
-                           datasets=["fleurs_nb", "samtale_nb", "npsc_nb"] + PROBE_SETS),
+    # Danish is in Qwen3-ASR's list and is the closest written language to Bokmål: how much transfers?
+    "qwen3-asr-1.7b-da": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b", force_language="Danish",
+                              datasets=["fleurs_nb", "samtale_nb"]),
     "nb-whisper-large": dict(kind="whisper", model="nb-whisper-large", datasets=_ALL_RO),
     "nb-whisper-large-beam5": dict(kind="whisper", model="nb-whisper-large", beams=5, datasets=HEADLINE_SETS),
     "nb-whisper-large-verbatim": dict(kind="whisper", model="nb-whisper-large-verbatim", style="verbatim",
                                       datasets=_CORE),
+    "nb-whisper-large-verbatim-beam5": dict(kind="whisper", model="nb-whisper-large-verbatim", style="verbatim",
+                                            beams=5, datasets=HEADLINE_SETS),
     # Bokmål-only model per its card, so not run on Nynorsk.
     "nb-whisper-large-distil-turbo-beta": dict(kind="whisper", model="nb-whisper-large-distil-turbo-beta",
                                                datasets=["fleurs_nb", "samtale_nb", "npsc_nb", "nst"] + PROBE_SETS),
     "nb-whisper-medium": dict(kind="whisper", model="nb-whisper-medium", datasets=_CORE + PROBE_SETS),
+    "nb-whisper-medium-beam5": dict(kind="whisper", model="nb-whisper-medium", beams=5, datasets=HEADLINE_SETS),
     # Smaller sizes: one FLEURS point each is enough for the size curve.
     "nb-whisper-small": dict(kind="whisper", model="nb-whisper-small", datasets=["fleurs_nb"]),
     "nb-whisper-base": dict(kind="whisper", model="nb-whisper-base", datasets=["fleurs_nb"]),
@@ -94,7 +102,7 @@ SYSTEMS = {
     "whisper-large-v3-no": dict(kind="whisper", family="openai", model="whisper-large-v3", lang_map={"nno": "nob"},
                                 datasets=["samtale_nn", "npsc_nn"]),
     "whisper-large-v3-turbo": dict(kind="whisper", family="openai", model="whisper-large-v3-turbo",
-                                   datasets=_CORE + PROBE_SETS + TRANSLATION_SETS),
+                                   datasets=_CORE + PROBE_SETS),
     # "Production" Whisper: faster-whisper's transcribe() with its defaults (Silero VAD, no-speech and log-prob
     # thresholds, temperature fallback, conditioning on previous text), i.e. how people actually deploy it.
     "nb-whisper-large-prod": dict(kind="whisper_prod", model="nb-whisper-large",
