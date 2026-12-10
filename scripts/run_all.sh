@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the benchmark phases. Default: all of them (est. 9-11 h on an RTX 4090; most of it is `eval`).
+# Run the benchmark phases. Default: all of them (est. 8-10 h on an RTX 4090; most of it is `eval`).
 #   ./scripts/run_all.sh                    # eval keywords prod ct2 throughput vllm speed report
 #   ./scripts/run_all.sh smoke              # every code path on a few clips (~20 min incl. CT2 conversion)
 #   ./scripts/run_all.sh eval report        # just some phases
@@ -13,7 +13,7 @@ phases=("$@"); [ ${#phases[@]} -eq 0 ] && phases=(eval keywords prod ct2 through
 PY="uv run --frozen python"
 fail=0
 HEADLINE=(fleurs_nb samtale_nb samtale_nn)
-WHISPER_FAST=(nb-whisper-large nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo)
+WHISPER_FAST=(nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo)
 WHISPER_CT2=(nb-whisper-large nb-whisper-large-distil-turbo-beta nb-whisper-medium whisper-large-v3 whisper-large-v3-turbo)
 KW_SYSTEMS=(nordlyd-1.7b-ro nb-whisper-large whisper-large-v3)
 
@@ -33,10 +33,11 @@ for phase in "${phases[@]}"; do
   case $phase in
     smoke)
       S="--tag smoke --overwrite"
+      run smoke $PY -m bench.selftest
       run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-medium qwen3-asr-1.7b-da --limit 4 $S
       run smoke $PY -m bench.run_eval --systems nordlyd-1.7b-ro-beam5 nb-whisper-medium-beam5 --datasets fleurs_nb --limit 3 $S
       run smoke $PY -m bench.run_eval --systems nordlyd-1.7b-ro-vad --datasets noise_probe fleurs_padded --limit 4 $S
-      run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-large --force-datasets npsc_nb samtale_nb \
+      run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-large --force-datasets samtale_nb \
         --limit 4 --keywords-field keywords $S
       run smoke $PY -m bench.run_eval --systems nordlyd-0.6b-ro nb-whisper-medium --datasets fleurs_nb --limit 8 --batch-size 8 $S
       run smoke $PY -m bench.run_eval --backend ct2 --systems nb-whisper-medium nb-whisper-large-prod \
@@ -53,10 +54,10 @@ for phase in "${phases[@]}"; do
       run smoke $PY -m bench.analyze --tag smoke ;;
     eval)        # every system on its sets (bench/common.py), batch 1, transformers
       run eval $PY -m bench.run_eval ;;
-    keywords)    # per-utterance name lists (true names + fillers) and equally long distractor lists
+    keywords)    # per-utterance name lists (true names + fillers) and equally long distractor lists (NB Samtale;
+                 # NPSC had too few name words to say anything)
       for f in keywords keywords_distractor; do
-        run keywords $PY -m bench.run_eval --systems "${KW_SYSTEMS[@]}" --force-datasets npsc_nb samtale_nb \
-          --keywords-field $f
+        run keywords $PY -m bench.run_eval --systems "${KW_SYSTEMS[@]}" --force-datasets samtale_nb --keywords-field $f
       done ;;
     prod)        # Whisper as deployed (faster-whisper defaults incl. VAD); Nordlyd + VAD runs in `eval`
       run prod $PY -m bench.run_eval --backend ct2 --systems nb-whisper-large-prod whisper-large-v3-prod ;;
@@ -80,6 +81,7 @@ for phase in "${phases[@]}"; do
         run speed $PY -m bench.speed --backend vllm --systems $s
       done ;;
     report)
+      run report $PY -m bench.selftest
       run report $PY -m bench.score
       run report $PY -m bench.analyze
       run report $PY -m bench.plots ;;

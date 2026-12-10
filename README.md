@@ -22,7 +22,7 @@ base **Qwen3-ASR** as a sanity check. Questions:
 git clone <this repo> nordlyd-bench && cd nordlyd-bench
 ./scripts/setup.sh              # checks driver, uv sync (+vLLM), downloads data + ~37 GB of models
 ./scripts/run_all.sh smoke      # ~20 min: every code path (engines, batching, beams, VAD, keywords, speed)
-./scripts/run_all.sh            # everything (est. 9-11 h): eval keywords prod ct2 throughput vllm speed report
+./scripts/run_all.sh            # everything (est. 8-10 h): eval keywords prod ct2 throughput vllm speed report
 git add results && git commit -m "4090 results" && git push
 ```
 
@@ -38,8 +38,9 @@ stat -c %s musan.tar.gz   # Linux (macOS: stat -f %z): complete = 11086114085 by
 rsync -P musan.tar.gz <gpu-node>:<repo>/data/musan.tar.gz
 ```
 
-The repo root (`./musan.tar.gz`) works too; `*.tar.gz` is git-ignored. Data prep checks the byte count, reads the
-music `ANNOTATIONS` to use instrumental tracks only, and spreads its picks over the whole collection. Without the
+The repo root (`./musan.tar.gz`) works too; `*.tar.gz` is git-ignored. Data prep checks the byte count and the
+sha256 (`86d1061c…955ee1`), reads the music `ANNOTATIONS` to use instrumental tracks only, and spreads its picks over
+the whole collection. Without the
 archive, setup still works and only the MUSAN parts (music/noise probe clips, `fleurs_noisy`) are skipped.
 NST is streamed from Hugging Face (~1 GB read, not stored). No system CUDA toolkit
 and no Hugging Face login are needed: every model and dataset is public. Phases are resumable: existing outputs are
@@ -171,17 +172,17 @@ memory (`--max-loaded`) and evicts the least recently used.
 | name | model | mode | sets |
 |---|---|---|---|
 | `nordlyd-1.7b-ro`, `nordlyd-0.6b-ro` | `NbAiLab/nordlyd-asr-qwen{17B,06B}-dec26preview` | reading-optimised (default), greedy as in NB's helper | all sets |
-| `nordlyd-1.7b-vb`, `nordlyd-0.6b-vb` | same | `<verbatim>` | core ASR sets |
-| `nordlyd-1.7b-ro-beam5` / `-vad` | 1.7B | beam 5 / Silero VAD first (as faster-whisper does) | main sets / probes + FLEURS, Samtale |
+| `nordlyd-1.7b-vb`, `nordlyd-0.6b-vb` | same | `<verbatim>` | main sets + NPSC |
+| `nordlyd-1.7b-ro-beam5` / `-vad` | 1.7B | beam 5 / Silero VAD first (as faster-whisper does) | main sets / probes + FLEURS, Samtale nb/nn |
 | `nb-whisper-large` / `-beam5` | `NbAiLab/nb-whisper-large` | greedy / beam 5 (the card's recommendation) | as Nordlyd `-ro` / main sets |
-| `nb-whisper-large-verbatim` / `-beam5` | `NbAiLab/nb-whisper-large-verbatim` | verbatim fine-tune, greedy / beam 5 | core ASR sets / main sets |
+| `nb-whisper-large-verbatim` / `-beam5` | `NbAiLab/nb-whisper-large-verbatim` | verbatim fine-tune, greedy / beam 5 | main sets + NPSC / main sets |
 | `nb-whisper-large-distil-turbo-beta` | `NbAiLab/nb-whisper-large-distil-turbo-beta` | Bokmål-only, so no Nynorsk | FLEURS, Samtale nb, NPSC nb, NST, probe |
 | `nb-whisper-medium` / `-beam5` | `NbAiLab/nb-whisper-medium` | greedy / beam 5 | core ASR sets, probe / main sets |
 | `nb-whisper-{small,base,tiny}` | `NbAiLab/nb-whisper-*` | default | FLEURS (size curve) |
-| `whisper-large-v3` / `-beam5` / `-no` | `openai/whisper-large-v3` | greedy / beam 5 / language `no` on Nynorsk sets | as Nordlyd `-ro` / main / Nynorsk sets |
+| `whisper-large-v3` / `-beam5` / `-no` | `openai/whisper-large-v3` | greedy / beam 5 / language `no` on Nynorsk sets | core ASR sets, probes, translation, continuation / main / Nynorsk sets |
 | `whisper-large-v3-turbo` | `openai/whisper-large-v3-turbo` | 4-layer decoder | core ASR sets, probe |
-| `nb-whisper-large-prod`, `whisper-large-v3-prod` | same weights on faster-whisper | faster-whisper defaults: VAD, no-speech/log-prob thresholds, fallback, beam 5 | probes, FLEURS, Samtale nb |
-| `qwen3-asr-1.7b` / `-da` | `Qwen/Qwen3-ASR-1.7B` | language auto-detected / forced Danish | **sanity check**: FLEURS, Samtale nb (+ NPSC nb, probe) |
+| `nb-whisper-large-prod`, `whisper-large-v3-prod` | same weights on faster-whisper | faster-whisper defaults: VAD, no-speech/log-prob thresholds, fallback, beam 5 | probes, FLEURS, Samtale nb/nn |
+| `qwen3-asr-1.7b` / `-da` | `Qwen/Qwen3-ASR-1.7B` | language auto-detected / forced Danish | **sanity check**: FLEURS, Samtale nb |
 
 Main sets = FLEURS and NB Samtale nb/nn; core ASR sets = main + NPSC nb/nn + NST. Base Qwen3-ASR is not a control:
 Norwegian is not in its language list, and Nordlyd starts from NB's custom-tokenizer copy of it. Auto-detection and
@@ -200,46 +201,59 @@ NB's training. Parameter counts for the size plots: `PARAMS_M` in `bench/common.
 | `fleurs_nb2en` | translation | FLEURS nb audio with the `en_us` text of the same sentence | 357 |
 | `noise_probe` | hallucination | silence, white/pink/brown noise, hum, clicks, beeps (96) + instrumental MUSAN music and MUSAN noise (48) | 144 |
 | `fleurs_padded` | hallucination with speech | FLEURS clips (≤ 14 s) with 2–3 s before and 10–20 s of silence or quiet noise after, ≤ 29.5 s in total | 40 |
-| `fleurs_noisy` | robustness | 120 FLEURS sentences × {instrumental MUSAN music, MUSAN noise, 3 competing English talkers} × {20, 10, 5, 0} dB SNR (relative to active speech level) | 1440 |
+| `fleurs_noisy` | robustness | 120 FLEURS sentences × {instrumental MUSAN music, MUSAN noise, 3 competing English talkers} × {10, 5, 0} dB SNR (relative to active speech level) | 1080 |
 | `channel` | robustness | 60 FLEURS + 60 NB Samtale (no overlap) clips × {telephone: 300–3400 Hz + 8 kHz G.711 μ-law, Opus 12 kbit/s, MP3 16 kbit/s, synthetic reverberation RT60 0.6 s} | 480 |
 | `fleurs_trunc`, `samtale_trunc` | continuation test | clips cut at 50–70 % of their length, scored against the full reference: words beyond the audio reveal a language-model prior or memorised text (FLEURS = public text, Samtale = control) | 120 each |
 
-Dropped: NPSC sentences with `<qq>`/`<INAUDIBLE>`, NB Samtale segments with `<unint>`/`<unk>` (incomplete
+Dropped: NPSC sentences with `<qq>`/`<INAUDIBLE>`, NB Samtale segments with `<unint>`/`<unk>`/`%qqq` (incomplete
 references), NPSC/Samtale segments shorter than 1 s or longer than 30 s. NST uses sentence prompts only (number/date
 prompts have spelled-out references). MUSAN (OpenSLR 17, CC BY 4.0): even-numbered kept files go to the probe,
-odd-numbered ones to the mixtures. **Keyword lists** (NPSC: speaker names of the meeting; NB Samtale: capitalised
-words of the recording): each utterance gets 8 entries, the names it contains plus fillers from the same
-meeting/recording, and an equally long distractor list from elsewhere; the target name words are stored per
-utterance.
+odd-numbered ones to the mixtures. **Keyword lists** (NB Samtale: capitalised words of the recording; NPSC:
+speaker names of the meeting, built but not run by default, too few name words): each utterance gets 8 entries, the
+names it contains plus fillers from the same recording, and an equally long distractor list from elsewhere; the
+target name words are stored per utterance. Note: Nordlyd was trained with keyword lists, distractors included
+(its training configs); Whisper's previous-text prompt was not made for this. The comparison is a trained feature
+against generic prompting.
 
 ## Method notes (read these before quoting a number)
 
-- **Scoring (`bench/score.py`, `bench/normalize.py`):** *strict* = basic normaliser (lowercase, punctuation and tags
-  removed, é→e, `%`→prosent, real digit groups joined) against the primary reference. *lenient* (the headline) adds:
-  filled pauses dropped (incl. NB Samtale's *emm*, *mmm*), hyphens joined, common abbreviations expanded, the best of
-  the same-style alternative references (NPSC: verbatim and normalised), and **Norsk Ordbank spelling variants on
-  aligned word pairs**: an output word counts as correct if Ordbank lists it and the reference word it is aligned to
-  with the same lemma and the same tag, where only masculine and feminine are merged (*boka/boken*); neuter and
-  adjective forms stay distinct (*stort≠stor*, *et≠en*, Nynorsk *var≠vart*). Within the test set's written standard
-  only: Bokmål in a Nynorsk transcript stays an error. Deterministic; two narrow extra rules (Bokmål fram-/frem-,
-  Nynorsk me/vi). The report shows how many words each system gets rewritten. *dedup* = lenient with immediate
-  repetitions (1–3 words) collapsed on both sides, a sensitivity check for disfluency handling. The **denominator** is
-  always the primary reference's word count; filler-only references count any output as insertions. Numbers are not
-  verbalised.
+- **Scoring (`bench/score.py`, `bench/normalize.py`; rules checked by `python -m bench.selftest`):** *strict* =
+  basic normaliser (lowercase, punctuation, tags and NB Samtale's `%eee`/`%heh` markers removed, é→e, `%` after a
+  number → prosent, real digit groups joined) against the primary reference. *lenient* (the headline) adds: filled
+  pauses dropped (incl. NB Samtale's *emm*, *mmm*), hyphens joined, common abbreviations expanded, the best of the
+  same-style alternative references (NPSC: verbatim and normalised), and **Norsk Ordbank parallel forms on aligned
+  word pairs**: an output word counts as correct if Ordbank lists it and the reference word it is aligned to under a
+  common lemma with *identical readings* (part of speech and inflection; masculine/feminine merged; participle-
+  adjective readings and imperatives ignored). So *blei/ble*, *styrka/styrket*, *boka/boken*, *trekkja/trekkje*
+  match, while other inflections of the same word (*god/gode*, *ny/nye*, *eksempel/eksempler*, *stort/stor*, *et/en*)
+  and homographs (*men/mener*, Nynorsk *var/vart*) stay errors. Within the test set's written standard only: Bokmål
+  in a Nynorsk transcript stays an error. It errs on the strict side (*sju/syv*, *hjem/heim*, *lagt/lagd* are not
+  accepted). Two narrow extra rules: Bokmål fram-/frem-, Nynorsk me/vi. `analysis.md` lists every rewritten word pair
+  per system. *dedup* = lenient with immediate repetitions (1–3 words) collapsed on both sides (the denominator is
+  the de-duplicated reference), a sensitivity check for disfluency handling. For **verbatim references** fillers are
+  mapped to one token instead of dropped, so filler recognition counts. Otherwise the **denominator** is always the
+  primary reference's word count; filler-only references count any output as insertions. Numbers are not verbalised.
 - **Transcription style:** reading-optimised and default systems are scored against orthographic references; verbatim
   systems (`-vb`, `nb-whisper-large-verbatim*`) against NB Samtale's verbatim reference (`samtale_*@verbatim`).
   NB Samtale's orthographic references still keep repetitions and false starts, so a reading-optimised system that
   removes them is penalised; the *dedup* scoring and the blinded annotation show how much of a gap that explains.
   NPSC's primary references are verbatim and favour verbatim systems; NPSC is not a main set.
-- **Primary comparisons and statistics:** eight comparisons are fixed in `PRIMARY` (`bench/score.py`) and frozen by
-  the git tag `preregistration` before any GPU result exists. Each family runs at its authors' recommended decoding
-  (Nordlyd greedy as in NB's helper; NB-Whisper and OpenAI Whisper beam 5 as on the NB-Whisper card), on FLEURS and
-  NB Samtale without overlapping speech. Each is tested with a paired cluster sign-flip permutation test (100 000
-  permutations, p = (k+1)/(N+1)) and Holm-corrected over those eight only; `comparisons.md` also shows whether each
-  keeps its sign under strict, lenient, dedup, no-runaway and capped per-clip scoring. Everything else is
-  exploratory and uncorrected. 95% CIs are cluster bootstraps (10 000 resamples of whole speakers; FLEURS: whole
-  sentences). Per-speaker wins are reported next to pooled WER. With few clusters (NPSC Nynorsk: about 4 effective
-  speakers) intervals are wide and claims are about those speakers.
+- **Primary comparisons, decision rule and statistics (pre-registered):** nine comparisons are fixed in `PRIMARY`
+  (`bench/score.py`), together with this scorer, the data preparation and the Ordbank/MUSAN hashes, by the git tag
+  `preregistration`, pushed before any GPU result exists. Each family runs at its authors' recommended decoding
+  (Nordlyd greedy as in NB's helper; NB-Whisper and OpenAI Whisper beam 5 as on the NB-Whisper card). Rows: Nordlyd
+  1.7B vs NB-Whisper large on FLEURS and NB Samtale nb/nn (no overlapping speech); verbatim vs verbatim on NB Samtale
+  restricted to clips where verbatim conventions (spelled-out numbers, acronyms, `<foreign>`) cannot decide it;
+  Nordlyd 0.6B vs NB-Whisper medium (size-matched) on FLEURS and NB Samtale; NB-Whisper vs OpenAI Whisper as
+  positive controls (NB-Whisper should win on Norwegian, or the pipeline is broken); and hallucinated words per clip
+  on non-speech (Nordlyd 1.7B vs NB-Whisper large, raw decoders). Each is tested with a paired cluster sign-flip
+  permutation test (100 000 permutations, p = (k+1)/(N+1)), Holm-corrected over those nine only. **Decision rule:**
+  a winner is declared only if p_holm < 0.05 *and* the difference keeps its sign under every sensitivity scoring
+  (strict, dedup, no-runaway, capped per-clip, and for NB Samtale recording-level clusters; the hallucination row
+  has a single metric, so p_holm alone decides it); otherwise "no clear difference". Everything else is exploratory and uncorrected. 95% CIs are cluster bootstraps (10 000 resamples of
+  whole speakers; FLEURS: whole sentences; NB Samtale also by recording). Changes after the tag are reported as
+  deviations, next to the frozen result. With few clusters (NPSC Nynorsk: about 4 effective speakers; NB Samtale
+  Nynorsk: about 12) intervals are wide and claims are about those speakers.
 - **Decoding and prompting:** Nordlyd uses NB's own `make_prompt()` (vendored unmodified in `third_party/`); base
   Qwen3-ASR uses `qwen_asr`; Whisper uses `language=no|nn`, `task=transcribe`. English output follows each family's
   documentation: Nordlyd `target_lang=eng`; NB-Whisper `task=transcribe, language=en` (its card); OpenAI
@@ -248,10 +262,13 @@ utterance.
   A prompt also shifts Whisper's output style (e.g. less punctuation), which shows up in the keyword WER.
 - **Equal token budget:** `min(64 + 20·s, 224 per started 30 s window)` new tokens for every system and engine. 224 is
   Whisper's own per-window sample length (OpenAI's decoder; CTranslate2 enforces it). Normal speech needs ~150 per
-  30 s. Hitting it is flagged `truncated` on every engine (CTranslate2/faster-whisper: per segment).
-- **Hallucination:** plain systems decode every clip (no no-speech gating, no VAD): that measures the decoder. The
-  `-prod` (faster-whisper defaults) and `-vad` (Silero VAD before Nordlyd) systems measure what a deployment sees.
-  MUSAN music in the probe is instrumental only (lyrics would be speech).
+  30 s. Hitting it is flagged `truncated` (exactly for Nordlyd, base Qwen, short-form Whisper and CTranslate2 per
+  window; approximately for transformers long-form Whisper, where the pipeline hides per-window counts).
+- **Hallucination and robustness:** plain systems decode every clip (no no-speech gating, no VAD): that measures the
+  decoder. The `-prod` (faster-whisper defaults) and `-vad` (Silero VAD before Nordlyd) systems measure what a
+  deployment sees. MUSAN music in the probe is instrumental only (lyrics would be speech). Nordlyd's training recipe
+  includes no-speech and noise-only data and codec/telephone/radio/Teams augmentation (its training configs), so its
+  hallucination and channel results are partly in-distribution by design: they show what that training buys.
 - **Long audio:** each family uses its authors' recommended method: Nordlyd in one pass up to 20 min (NB's helper;
   also on vLLM); Whisper in transformers with `chunk_length_s=28`, timestamps and chunks batched by 8 (NB-Whisper
   card); Whisper in CTranslate2 with faster-whisper's sequential decoding, windows independent (not batched, so
@@ -268,9 +285,12 @@ utterance.
   them (`sudo nvidia-smi -lgc <clock>`) and keep the node idle.
 - **Data contamination:**
   - *NB Samtale is NB-anchored:* all 66 test speakers and all 35 test recordings also occur in its public train split
-    (the split is not by speaker), its references were hand-corrected from drafts made by NB's own ASR system, and
-    NB built the dataset, so it may be among Nordlyd's training sources. Read it as "spontaneous Norwegian, possibly
-    seen by NB's models and anchored to their transcription style", not as an independent test.
+    (the split is not by speaker), its references were hand-corrected from drafts made by an NB ASR system (around
+    2022–23, plausibly in the NB-Whisper lineage), and NB built the dataset, so it may be among Nordlyd's training
+    sources. The bias can favour either NB family (post-editing anchoring towards the drafting system; training on
+    the overlapping train split towards whichever family used it), and nobody outside NB can say which. Read it as
+    "spontaneous Norwegian, possibly seen by NB's models and anchored to their transcription style", not as an
+    independent test.
   - *NPSC* is "in-domain, possibly seen": NB-Whisper's card lists `NbAiLab/NPSC` (the repository that holds the test
     split) and Storting transcripts; Nordlyd's configs list Storting audio and pseudo-labelled sets.
   - *FLEURS* is not known to be in NB's training data, but its sentences are public FLoRes text that a language-model
@@ -282,7 +302,8 @@ utterance.
 ## Layout
 
 ```
-bench/          data.py  models.py  run_eval.py  speed.py  score.py  analyze.py  normalize.py  plots.py  fetch.py  common.py  serve.py
+bench/          data.py  models.py  run_eval.py  speed.py  score.py  analyze.py  normalize.py  selftest.py  plots.py  fetch.py
+                common.py  serve.py
 scripts/        setup.sh  run_all.sh  serve.sh  mic.sh
 mic/            mic.py (push-to-talk client, standalone uv script)
 third_party/    nordlyd_inference.py (NB helper, Apache-2.0)  NORDLYD_LICENSE
@@ -312,6 +333,10 @@ results/        summary.md|csv  comparisons.md  comparisons_*.csv  parity.csv  r
   Nynorsk<asr_text>`) and verbatim mode with a control token; whether those can be sent through `llama-server`'s
   API is untested. The Whisper models need whisper.cpp (`whisper-server`) instead; the NB-Whisper repos include
   whisper.cpp files.
+- **Norsk Ordbank and homographs:** matching parallel forms by "shares a lemma and tag" accepts real errors through
+  homographs and other inflections (*god/gode*, *men/mener*, *eksempel/eksempler*). Requiring identical sets of
+  readings within a lemma fixes it while keeping *blei/ble* and *styrka/styrket* (once participle-adjective readings
+  are set aside).
 - **A Whisper prompt changes more than names:** in a CPU test, NB-Whisper tiny prompted with a meeting's speaker
   names fixed "Ketjenseth" → "Ketil Kjenseth" but also dropped punctuation and the following "vær så god". Keyword
   WER therefore mixes recognition and style effects; the target-word error rate isolates the names.

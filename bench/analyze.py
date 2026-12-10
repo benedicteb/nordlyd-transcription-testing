@@ -27,12 +27,18 @@ import numpy as np
 import pandas as pd
 
 from bench.common import ASR_SETS, HEADLINE_SETS, RAW_DIR, RESULTS_DIR, SYSTEMS, read_jsonl
-from bench.normalize import FILLERS, basic, lenient, pair, wordforms
+from bench.normalize import FILLERS, basic, lenient, pair, pair_details, wordforms
 from bench.score import _seed, cluster_boot_ci, corpus_wer, references, system_style, utt_stats
 
-KEY_SYSTEMS = ["nordlyd-1.7b-ro", "nb-whisper-large", "whisper-large-v3"]
-PAIRS = [("nordlyd-1.7b-ro", "nb-whisper-large"), ("nordlyd-0.6b-ro", "nb-whisper-medium"),
-         ("nb-whisper-large", "whisper-large-v3")]
+# Each family at its recommended decoding, as in the primary comparisons (beam-5 runs exist on the main sets)
+KEY_SYSTEMS = ["nordlyd-1.7b-ro", "nb-whisper-large-beam5", "whisper-large-v3-beam5"]
+PAIRS = [("nordlyd-1.7b-ro", "nb-whisper-large-beam5"), ("nordlyd-0.6b-ro", "nb-whisper-medium-beam5"),
+         ("nb-whisper-large-beam5", "whisper-large-v3-beam5"), ("nordlyd-1.7b-ro", "nb-whisper-large")]
+NEGATIONS = {"ikke", "ikkje", "aldri", "ingen", "ingenting", "inga", "ingi", "inkje", "intet", "ingensteds"}
+FUNCTION = set("""og i på å er det som en et ei ein eit til av for med at har ikke ikkje de dei den han hun ho vi me
+jeg eg du dere dykk seg sin si sitt sine så om men eller fra frå når da då der her hva kva hvor kor ble blei vart var
+vil skal kan må kunne skulle ville være vere bli verte hadde have ha også òg bare berre jo nå no ut opp inn over
+under etter før mot mellom ved hos uten utan""".split())
 CATEGORIES = ["recognition_error", "valid_variant", "number_or_abbreviation_format", "disfluency",
               "reference_error", "other"]
 
@@ -68,6 +74,10 @@ def categories(ref_original: str) -> list[set]:
             c.add("name")
         if w in FILLERS:
             c.add("filler")
+        if w in NEGATIONS:
+            c.add("negation")
+        if not c:
+            c.add("function" if w in FUNCTION else "content")
         out.append(c)
     return out
 
@@ -102,6 +112,50 @@ def error_typology(rows, style=None):
             tot["all"] += 1
             err["all"] += not ok
     return {k: (100 * err[k] / tot[k], tot[k]) for k in tot}, subs
+
+
+def rewrites(rows):
+    """Which word pairs the lenient scorer accepted as allowed variants (hyp -> ref)."""
+    c = Counter()
+    for r in rows:
+        _, _, done = pair_details(r["ref"], r.get("hyp") or "", r.get("lang"))
+        c.update(done)
+    return c
+
+
+def negation_and_compounds(rows):
+    """Negation kept (reference negations recognised), negation inserted (output negations absent from the
+    reference), and compound splitting: a reference word written as two output words (særskriving), or two
+    reference words joined."""
+    neg_ref = neg_ok = neg_ins = 0
+    split = joined = n_long = 0
+    for r in rows:
+        ref, hyp = pair(r["ref"], r.get("hyp") or "", r.get("lang"))
+        rw, hw = ref.split(), hyp.split()
+        if hw:
+            out = jiwer.process_words(ref, hyp)
+            ok = [False] * len(rw)
+            for ch in out.alignments[0]:
+                if ch.type == "equal":
+                    for k in range(ch.ref_start_idx, ch.ref_end_idx):
+                        ok[k] = True
+                if ch.type == "insert":
+                    neg_ins += sum(w in NEGATIONS for w in hw[ch.hyp_start_idx:ch.hyp_end_idx])
+        else:
+            ok = [False] * len(rw)
+        for w, k in zip(rw, ok):
+            if w in NEGATIONS:
+                neg_ref += 1
+                neg_ok += k
+        pairs_h = {a + b for a, b in zip(hw, hw[1:])}
+        pairs_r = {a + b for a, b in zip(rw, rw[1:])}
+        for w in rw:
+            if len(w) >= 7:
+                n_long += 1
+                split += w in pairs_h and w not in hw
+        joined += sum(1 for w in hw if len(w) >= 7 and w in pairs_r and w not in rw)
+    return dict(negations=neg_ref, negation_kept_pct=100 * neg_ok / max(neg_ref, 1), negations_inserted=neg_ins,
+                long_words=n_long, split_compounds_per_1000=1000 * split / max(n_long, 1), joined_words=joined)
 
 
 def adherence(rows):
@@ -151,6 +205,13 @@ def slices(rows, style=None):
         add(f"{lo}-{hi if hi < 999 else '∞'} s", df[(df.duration >= lo) & (df.duration < hi)])
     add("≤2-word refs", df[df.ref_words <= 2])
     add(">2-word refs", df[df.ref_words > 2])
+    rate = df.ref_words / df.duration.clip(lower=0.5)
+    for lo, hi, name in ((0, 2, "<2 w/s"), (2, 3, "2-3 w/s"), (3, 99, "≥3 w/s")):
+        add(f"rate {name}", df[(rate >= lo) & (rate < hi)])
+    gender = df.meta.map(lambda m: {0: "m", 1: "f"}.get(m.get("gender"), m.get("gender")))
+    if gender.notna().any() and gender.nunique() > 1:
+        for g in sorted(gender.dropna().unique(), key=str):
+            add(f"gender={g}", df[gender == g])
     for key, prefix in (("overlap", "overlap="), ("dialect", "dialect="), ("mic", "mic="), ("source_type", "")):
         vals = df.meta.map(lambda m: m.get(key))
         if vals.notna().any() and vals.nunique() > 1:
@@ -251,9 +312,10 @@ def annotation_sheet(tag, n_utts=100, seed=0):
         rng.shuffle(systems)
         for j, s in enumerate(systems):
             code = f"U{n:03d}-{'ABC'[j]}"
-            # normalised text (lowercase, no punctuation) so formatting does not reveal the system
-            sheet.append(dict(code=code, dataset=d, id=r0["id"], audio=r0["audio"], reference=lenient(r0["ref"]),
-                              hypothesis=lenient(hyps[s]), category="", notes=""))
+            # hypotheses normalised (lowercase, no punctuation) so formatting does not reveal the system
+            sheet.append(dict(code=code, dataset=d, id=r0["id"], audio=r0["audio"], reference=r0["ref"],
+                              reference_normalised=lenient(r0["ref"]), hypothesis=lenient(hyps[s]),
+                              category="", notes=""))
             key.append(dict(code=code, system=s))
     return pd.DataFrame(sheet), pd.DataFrame(key)
 
@@ -270,7 +332,9 @@ def kappa(path_a, path_b):
     a, b = pd.read_csv(path_a), pd.read_csv(path_b)
     m = a.merge(b, on="code", suffixes=("_a", "_b"))
     m = m[(m.category_a.fillna("") != "") & (m.category_b.fillna("") != "")]
-    print(f"{len(m)} rows labelled by both; Cohen's kappa = {cohen_kappa(m.category_a, m.category_b):.3f}")
+    m = m.assign(category_a=m.category_a.str.split(";").str[0].str.strip(),
+                 category_b=m.category_b.str.split(";").str[0].str.strip())
+    print(f"{len(m)} rows labelled by both; Cohen's kappa (first label) = {cohen_kappa(m.category_a, m.category_b):.3f}")
     key = pd.read_csv(RESULTS_DIR / "annotation" / "key.csv")
     m = m.merge(key, on="code")
     agreed = m[m.category_a == m.category_b]
@@ -304,6 +368,26 @@ def main():
         if out:
             md += [f"### {d}", "", pd.DataFrame(out).fillna("").to_markdown(index=False), ""]
     md += ["## Most frequent substitutions (reference→hypothesis)", ""] + subs_md + [""]
+
+    rw_md, nc = [], []
+    for d in ("fleurs_nb", "samtale_nb", "samtale_nn"):
+        for s in systems:
+            rows = load(s, d, a.tag)
+            if not rows:
+                continue
+            c = rewrites(rows)
+            rw_md.append(f"- **{s} / {d}** ({sum(c.values())}): " + ", ".join(f"{h}→{r} ({n})" for (h, r), n in c.most_common(12)))
+            nc.append({"system": s, "dataset": d, **negation_and_compounds(rows)})
+    if rw_md:
+        md += ["## Spelling variants accepted by the lenient scorer (output→reference, count)", "",
+               "Rewritten only when Norsk Ordbank lists both words with identical readings of one lemma. Check that "
+               "these are genuine parallel forms; this list is what the lenient scoring forgives.", ""] + rw_md + [""]
+    if nc:
+        md += ["## Negation and compounds", "",
+               "negation_kept: reference negations (ikke/ikkje/aldri/ingen/…) recognised exactly; negations_inserted: "
+               "negations in the output with no counterpart (a meaning flip). split_compounds: reference words of "
+               "≥7 letters written as two words (særskriving), per 1000 such words; joined_words: two reference "
+               "words written as one.", "", pd.DataFrame(nc).round(1).to_markdown(index=False), ""]
 
     for d in ("npsc_nn", "samtale_nn"):
         rows_out = []
@@ -376,7 +460,8 @@ def main():
         (ann / "README.md").write_text(
             "# Blinded error annotation\n\nCopy `to_annotate.csv` to `annotator_A.csv` and `annotator_B.csv`; two people "
             "label each row independently without looking at `key.csv` (which maps codes to systems). Listen to the "
-            "audio (data/<audio>) when in doubt.\n\ncategory: " + " | ".join(CATEGORIES) +
+            "audio (data/<audio>) when in doubt. A row can have several errors: list every category that applies, "
+            "separated by ';' (the first one counts for kappa).\n\ncategory: " + " | ".join(CATEGORIES) +
             "\n\nThen: `uv run python -m bench.analyze --kappa results/annotation/annotator_A.csv "
             "results/annotation/annotator_B.csv` (Cohen's kappa + categories per system, on agreed rows).\n")
     print("\n".join(md[:60]))

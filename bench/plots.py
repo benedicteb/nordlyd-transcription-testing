@@ -238,7 +238,9 @@ def tradeoff(df, x, xlabel, title, name):
     """WER vs model size or latency, one panel per test set. Reading-optimised/default systems only
     (verbatim variants answer a different question). Whisper ladder is connected in size order."""
     tf = df[(df.backend == "transformers") & (df.tag.fillna("") == "")].copy()
-    tf = tf[~tf.system.map(is_verbatim) & ~tf.system.str.contains("beam")]
+    # greedy size curve + the beam-5 Whisper points (the recommended decoding) as separate markers; Nordlyd greedy
+    tf = tf[~tf.system.map(is_verbatim) & ~tf.system.str.startswith("nordlyd-1.7b-ro-")
+            & ~tf.system.str.contains("-da$|-no$", regex=True)]
     tf["params_m"] = tf.system.map(lambda s: PARAMS_M.get(SYSTEMS.get(s, {}).get("model")))
     tf = tf.dropna(subset=[x])
     datasets = [d for d in HEADLINE if d in set(tf.dataset)]
@@ -252,13 +254,17 @@ def tradeoff(df, x, xlabel, title, name):
             g = sub[sub.system.map(family) == fam].sort_values("params_m")
             if g.empty:
                 continue
-            if fam == "whisper":  # the size ladder as a line (turbo is a branch, plotted unconnected)
+            if fam in ("whisper", "openai"):  # the greedy size ladder as a line (turbo, beam 5: unconnected)
                 lad = g[~g.system.str.contains("turbo|beam")]
                 ax.plot(lad[x], lad.wer, color=c, linewidth=2, zorder=2)
             ax.errorbar(g[x], g.wer, yerr=[g.wer - g.wer_lo, g.wer_hi - g.wer], fmt="none", ecolor=c,
                         elinewidth=1, alpha=0.6, zorder=2)
-            ax.scatter(g[x], g.wer, s=64, color=c, edgecolor=SURFACE, linewidth=2, zorder=3,
+            beam = g.system.str.contains("beam5")
+            ax.scatter(g[x][~beam], g.wer[~beam], s=64, color=c, edgecolor=SURFACE, linewidth=2, zorder=3,
                        marker="D" if fam == "nordlyd" else "o", label=FAMILY_LABEL[fam])
+            if beam.any():
+                ax.scatter(g[x][beam], g.wer[beam], s=70, facecolor=SURFACE, edgecolor=c, linewidth=2, zorder=3,
+                           marker="o", label=f"{FAMILY_LABEL[fam]}, beam 5")
             for _, r in g.iterrows():
                 lbl = short(r.system).replace("nb-whisper-", "").replace("whisper-", "").replace("-ro", "")
                 ax.annotate(lbl, (r[x], r.wer), xytext=(5, 4), textcoords="offset points", fontsize=8, color=TEXT)

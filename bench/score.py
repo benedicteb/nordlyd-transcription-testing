@@ -11,10 +11,15 @@ ASR scoring (corpus-level: total edits / total reference words):
            `sentence_text` and normalised `normsentence_text`). The edit count comes from the best-matching
            reference; the word count (denominator) always from the primary one, so every system is divided by the
            same number.
-  dedup    lenient + immediate repetitions (1-3 words) collapsed on both sides: insensitive to how a system handles
-           repetitions and false starts (sensitivity check; NB Samtale's orthographic references keep them)
+  dedup    lenient + immediate repetitions (1-3 words) collapsed on both sides, denominator = the de-duplicated
+           reference: insensitive to how a system handles repetitions and false starts (sensitivity check; NB
+           Samtale's orthographic references keep them)
+Verbatim references (NB Samtale @verbatim): fillers are mapped to one token instead of dropped, so filler
+recognition counts but "ehm" vs "eee" does not.
 Filler-only references (e.g. "eh") count any output as insertions (0 reference words, all inserted).
-Subsets: "<set>!nooverlap" = NB Samtale segments without overlapping speech (primary comparisons use these).
+Subsets: "<set>!nooverlap" = NB Samtale segments without overlapping speech; "!vbclean" = clips whose references use
+no digits (orthographic) and no <foreign> or spelled-out acronyms (verbatim), so verbatim conventions cannot decide
+the comparison; combine as "!nooverlap+vbclean".
 Reference style: NB Samtale has an orthographic (written-standard) and a verbatim reference for the same audio.
 Each file is scored against both ("samtale_nb" and "samtale_nb@verbatim"); a system is compared on the style it
 aims for (reading-optimised/default -> orthographic; verbatim systems -> verbatim).
@@ -47,19 +52,23 @@ N_BOOT = 10_000
 N_PERM = 100_000
 SCORINGS = ("strict", "lenient", "dedup")
 
-# Pre-registered primary comparisons (lenient scoring), frozen by the git tag `preregistration` before the GPU run.
+# Pre-registered primary comparisons, frozen by the git tag `preregistration` before the GPU run.
 # Each family at its authors' recommended decoding: Nordlyd greedy (NB's helper), Whisper beam 5 (NB-Whisper card).
 # NB Samtale rows use segments without overlapping speech. Holm correction applies to exactly these rows.
+# Decision rule (pre-registered): "A better" (or "B better") only if p_holm < 0.05 AND the point difference keeps its
+# sign under every sensitivity scoring (strict, dedup, no-runaway, capped, and recording clusters for NB Samtale);
+# otherwise "no clear difference". Rows 7-8 are positive controls: NB-Whisper should beat OpenAI Whisper on Norwegian.
 PRIMARY = [
     ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "fleurs_nb", "Nordlyd 1.7B vs NB-Whisper large: read speech"),
-    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nb!nooverlap", "… spontaneous Bokmål"),
-    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nn!nooverlap", "… spontaneous Nynorsk"),
-    ("nordlyd-1.7b-vb", "nb-whisper-large-verbatim-beam5", "samtale_nb@verbatim!nooverlap",
+    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nb!nooverlap", "… spontaneous Bokmål (NB-anchored)"),
+    ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nn!nooverlap", "… spontaneous Nynorsk (NB-anchored)"),
+    ("nordlyd-1.7b-vb", "nb-whisper-large-verbatim-beam5", "samtale_nb@verbatim!nooverlap+vbclean",
      "verbatim vs verbatim, spontaneous Bokmål"),
     ("nordlyd-0.6b-ro", "nb-whisper-medium-beam5", "fleurs_nb", "size-matched (~0.78B vs ~0.76B): read"),
     ("nordlyd-0.6b-ro", "nb-whisper-medium-beam5", "samtale_nb!nooverlap", "size-matched: spontaneous"),
-    ("nb-whisper-large-beam5", "whisper-large-v3-beam5", "fleurs_nb", "NB's data vs OpenAI's, same architecture: read"),
-    ("nb-whisper-large-beam5", "whisper-large-v3-beam5", "samtale_nb!nooverlap", "… spontaneous"),
+    ("nb-whisper-large-beam5", "whisper-large-v3-beam5", "fleurs_nb", "positive control: NB's data vs OpenAI's, read"),
+    ("nb-whisper-large-beam5", "whisper-large-v3-beam5", "samtale_nb!nooverlap", "positive control: spontaneous"),
+    ("nordlyd-1.7b-ro", "nb-whisper-large", "noise_probe", "hallucinated words per clip on non-speech (raw decoders)"),
 ]
 # Exploratory pairs, compared on every ASR set both have (both scorings), unadjusted.
 EXPLORATORY = [
@@ -104,11 +113,11 @@ def dedup(text: str) -> str:
 
 
 @lru_cache(maxsize=400_000)
-def _norm_pair(ref, hyp, scoring, lang):
+def _norm_pair(ref, hyp, scoring, lang, fillers="drop"):
     """(normalised ref, normalised hyp, words rewritten as allowed variants)"""
     if scoring == "strict":
         return basic(ref), basic(hyp), 0
-    r, h, n = pair_counted(ref, hyp, lang)
+    r, h, n = pair_counted(ref, hyp, lang, fillers)
     if scoring == "dedup":
         return dedup(r), dedup(h), n
     return r, h, n
@@ -121,7 +130,15 @@ def references(row, style=None):
     return row["ref"], list(row.get("refs_alt") or [])
 
 
-SUBSETS = {"nooverlap": lambda r: not (r.get("meta") or {}).get("overlap")}
+_ACRONYM = re.compile(r"\b[A-ZÆØÅ](?:\s+[A-ZÆØÅ])+\b")
+
+
+def _vbclean(r):
+    verb = (r.get("ref_styles") or {}).get("verbatim") or ""
+    return not re.search(r"\d", r["ref"]) and "<foreign>" not in verb and not _ACRONYM.search(verb)
+
+
+SUBSETS = {"nooverlap": lambda r: not (r.get("meta") or {}).get("overlap"), "vbclean": _vbclean}
 
 
 def split_label(ds: str):
@@ -132,7 +149,9 @@ def split_label(ds: str):
 
 
 def subset_rows(rows, subset):
-    return [r for r in rows if SUBSETS[subset](r)] if subset else rows
+    for name in (subset.split("+") if subset else []):
+        rows = [r for r in rows if SUBSETS[name](r)]
+    return rows
 
 
 def utt_stats(rows, scoring="lenient", style=None) -> pd.DataFrame:
@@ -144,9 +163,10 @@ def utt_stats(rows, scoring="lenient", style=None) -> pd.DataFrame:
         candidates = [primary] + (alts if scoring != "strict" else [])
         lang = r.get("lang")
         hyp_raw = r.get("hyp") or ""
+        fillers = "canon" if style == "verbatim" else "drop"
         best, n_words, n_chars, rewrites = None, None, None, 0
         for k, ref in enumerate(candidates):
-            nref, nhyp, nrw = _norm_pair(ref, hyp_raw, scoring, lang)
+            nref, nhyp, nrw = _norm_pair(ref, hyp_raw, scoring, lang, fillers)
             if k == 0:   # the denominator always comes from the primary reference
                 n_words, n_chars = len(nref.split()), len(nref)
                 if not nref:   # filler-only reference: any output is inserted
@@ -161,7 +181,7 @@ def utt_stats(rows, scoring="lenient", style=None) -> pd.DataFrame:
         if best is None:
             continue
         S, D, I, ce = best
-        hyp_words = len(_norm_pair("x", hyp_raw, scoring, lang)[1].split())
+        hyp_words = len(_norm_pair("x", hyp_raw, scoring, lang, fillers)[1].split())
         out.append(dict(id=r["id"], cluster=r.get("cluster") or r["id"], ref_words=n_words, hyp_words=hyp_words,
                         S=S, D=D, I=I, char_edits=ce, ref_chars=n_chars, rewrites=rewrites,
                         is_empty=not hyp_raw.strip(),
@@ -483,7 +503,8 @@ def holm(pvals):
     return adj
 
 
-def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway=False, capped=False):
+def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway=False, capped=False,
+           cluster_by=None):
     """Paired cluster statistics on WER(A) - WER(B) over the utterances both have, both divided by the same
     primary-reference word counts. Bootstrap CI; optional sign-flip permutation p-value.
     exclude_runaway: drop utterances where either system ran away. capped: mean per-clip WER capped at 100 %
@@ -496,6 +517,8 @@ def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway
         m = m[~(m.runaway_a | m.runaway_b)]
     if capped:   # per-clip mean: each clip weighs 1, edits = capped clip WER
         m = m.assign(edits_a=m.clip_wer_capped_a, edits_b=m.clip_wer_capped_b, ref_words_a=1.0)
+    if cluster_by == "recording":   # NB Samtale: speakers within one recording share channel, room and topic
+        m = m.assign(cluster=m.meta_a.map(lambda x: x.get("source_file") or x.get("meeting") or "?"))
     g = m.groupby("cluster")[["edits_a", "edits_b", "ref_words_a"]].sum()
     ea, eb, w = g.edits_a.to_numpy(float), g.edits_b.to_numpy(float), g.ref_words_a.to_numpy(float)
     point = 100 * (ea.sum() - eb.sum()) / w.sum()
@@ -518,6 +541,24 @@ def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway
     return rec
 
 
+def paired_probe(rows_a, rows_b, seed, permutations=N_PERM):
+    """Hallucinated words per non-speech clip, A - B, paired over clips; sign-flip permutation over clips."""
+    wa = {r["id"]: len(basic(r.get("hyp") or "").split()) for r in rows_a}
+    wb = {r["id"]: len(basic(r.get("hyp") or "").split()) for r in rows_b}
+    ids = sorted(set(wa) & set(wb))
+    d = np.array([wa[i] - wb[i] for i in ids], float)
+    rng = np.random.default_rng(seed)
+    boots = np.concatenate([d[rng.integers(0, len(d), size=(2000, len(d)))].mean(1) for _ in range(5)])
+    lo, hi = np.percentile(boots, [2.5, 97.5])
+    t_obs, k = abs(d.mean()), 0
+    for start in range(0, permutations, 10_000):
+        signs = rng.choice((-1.0, 1.0), size=(min(10_000, permutations - start), len(d)))
+        k += int((np.abs(signs @ d / len(d)) >= t_obs - 1e-12).sum())
+    return dict(n=len(ids), clusters=len(ids), diff=d.mean(), lo=lo, hi=hi,
+                a_better_clusters=int((d < 0).sum()), b_better_clusters=int((d > 0).sum()),
+                p_perm=(k + 1) / (permutations + 1), unit="words/clip")
+
+
 def _file(system, dataset, sfx, backend="transformers"):
     p = RAW_DIR / f"{system}__{dataset}__{backend}{sfx}.jsonl"
     return read_jsonl(p) if p.exists() else None
@@ -533,6 +574,10 @@ def comparisons(tag=""):
         if ra is None or rb is None:
             prim.append(dict(A=a, B=b, dataset=ds, question=q, status="missing"))
             continue
+        if dataset in PROBE_SETS:
+            prim.append(dict(A=a, B=b, dataset=ds, question=q, status="ok", **paired_probe(ra, rb, _seed(a, b, ds))))
+            sens.append(dict(A=a, B=b, dataset=ds, robust_sign=True))
+            continue
         ra, rb = subset_rows(ra, subset), subset_rows(rb, subset)
         prim.append(dict(A=a, B=b, dataset=ds, question=q, status="ok",
                          **paired(ra, rb, "lenient", style, _seed(a, b, ds), permutations=N_PERM)))
@@ -545,12 +590,30 @@ def comparisons(tag=""):
         row["lenient, no runaway in either"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
         r = paired(ra, rb, "lenient", style, _seed(a, b, ds, "cap"), capped=True)
         row["capped per-clip mean"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
+        if dataset.startswith("samtale"):
+            r = paired(ra, rb, "lenient", style, _seed(a, b, ds, "rec"), cluster_by="recording")
+            row["lenient, recording clusters"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
+            rp = paired(ra, rb, "lenient", style, _seed(a, b, ds, "recp"), cluster_by="recording",
+                        permutations=N_PERM)
+            row["p_perm, recording clusters"] = rp["p_perm"]
+        signs = [np.sign(float(v.split()[0])) for k, v in row.items()
+                 if k not in ("A", "B", "dataset") and isinstance(v, str)]
+        row["robust_sign"] = len(set(signs)) == 1 and signs[0] != 0
         sens.append(row)
     prim = pd.DataFrame(prim)
     sens = pd.DataFrame(sens)
-    if "p_perm" in prim:
+    if "p_perm" in prim and not sens.empty:
         ok = prim.p_perm.notna()
         prim.loc[ok, "p_holm"] = holm(prim.loc[ok, "p_perm"].to_numpy())
+        robust = {(r.A, r.B, r.dataset): r.robust_sign for r in sens.itertuples()}
+
+        def verdict(r):
+            if r.status != "ok":
+                return ""
+            if r.p_holm < 0.05 and robust.get((r.A, r.B, r.dataset), False):
+                return "A better" if r["diff"] < 0 else "B better"
+            return "no clear difference"
+        prim["verdict"] = prim.apply(verdict, axis=1)
     expl = []
     for a, b in EXPLORATORY:
         for dataset in ASR_SETS:
@@ -586,15 +649,19 @@ def comparisons_md(prim, expl, parity, sens=None):
     lines = ["# Comparisons", "",
              "## Primary (pre-registered, lenient scoring)", "",
              "diff = WER(A) − WER(B) in percentage points (negative = A better), paired over the same utterances "
-             "and divided by the same reference word counts. 95% CI: paired cluster bootstrap (10 000). "
+             "and divided by the same reference word counts (noise_probe row: hallucinated words per clip). 95% CI: "
+             "paired cluster bootstrap (10 000). "
              "p_perm: paired cluster sign-flip permutation test (100 000), p = (k+1)/(N+1). p_holm: Holm over this "
-             "table only. clusters A/B better: speakers (FLEURS: sentences) where A resp. B has the lower WER.", ""]
+             "table only. clusters A/B better: speakers (FLEURS: sentences; probe: clips) where A resp. B is better. "
+             "verdict (pre-registered rule): a winner only if p_holm < 0.05 and the sign holds under every sensitivity "
+             "scoring below; otherwise 'no clear difference'.", ""]
     if not prim.empty and "diff" in prim:
         t = prim.copy()
         t["diff (95% CI)"] = t.apply(lambda r: f"{r['diff']:+.2f} [{r.lo:+.2f}, {r.hi:+.2f}]" if r.status == "ok" else "", axis=1)
         t["clusters A/B better"] = t.apply(lambda r: f"{int(r.a_better_clusters)}/{int(r.b_better_clusters)} of {int(r.clusters)}"
                                            if r.status == "ok" else "", axis=1)
-        cols = ["A", "B", "dataset", "n", "diff (95% CI)", "clusters A/B better", "p_perm", "p_holm", "question", "status"]
+        cols = ["A", "B", "dataset", "n", "diff (95% CI)", "clusters A/B better", "p_perm", "p_holm", "verdict",
+                "question", "status"]
         lines += [t[[c for c in cols if c in t]].round({"p_perm": 5, "p_holm": 5}).to_markdown(index=False), ""]
     elif not prim.empty:
         lines += [prim.to_markdown(index=False), ""]

@@ -243,7 +243,7 @@ class Whisper:
             content = [t for t in row if t not in self.special]
             text = self.tok.decode(content, skip_special_tokens=True).strip()
             # transformers strips the end token from Whisper output, so detect the cap by length
-            out.append(dict(text=text, truncated=len(content) >= max_new - 1, n_tokens=len(content)))
+            out.append(dict(text=text, truncated=len(content) >= max_new, n_tokens=len(content)))
         return out
 
     def _long(self, audio, lang):
@@ -253,7 +253,8 @@ class Whisper:
         text = o["text"].strip()
         n = len(self.tok(text, add_special_tokens=False).input_ids)
         windows = max(1, int(np.ceil(len(audio) / SR / 28)))
-        # approximate for chunked long-form: flag only when every window would have hit the cap
+        # approximate for chunked long-form (the pipeline hides per-window counts; timestamp tokens also count):
+        # flags only when the total reaches every window's cap, so single-window runaways can be missed
         return dict(text=text, truncated=n >= windows * token_budget(28), n_tokens=n)
 
 

@@ -63,28 +63,28 @@ PARAMS_M = {
 #   force_language: base Qwen3-ASR only: force this (supported) language instead of auto-detection
 #   datasets: which sets the system is run on by default
 _CORE = HEADLINE_SETS + INDOMAIN_SETS + ANCHOR_SETS
+_CORE_VB = HEADLINE_SETS + INDOMAIN_SETS          # verbatim mode means nothing on NST's read prompts
 _BEHAVIOUR = PROBE_SETS + ["fleurs_padded"]
 _ALL_RO = _CORE + _BEHAVIOUR + TRANSLATION_SETS + ["fleurs_noisy", "channel"] + CONTINUATION_SETS
 SYSTEMS = {
     "nordlyd-1.7b-ro": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", datasets=_ALL_RO),
-    "nordlyd-1.7b-vb": dict(kind="nordlyd", model="nordlyd-1.7b", style="verbatim", datasets=_CORE),
+    "nordlyd-1.7b-vb": dict(kind="nordlyd", model="nordlyd-1.7b", style="verbatim", datasets=_CORE_VB),
     "nordlyd-0.6b-ro": dict(kind="nordlyd", model="nordlyd-0.6b", style="reading_optimised", datasets=_ALL_RO),
-    "nordlyd-0.6b-vb": dict(kind="nordlyd", model="nordlyd-0.6b", style="verbatim", datasets=_CORE),
+    "nordlyd-0.6b-vb": dict(kind="nordlyd", model="nordlyd-0.6b", style="verbatim", datasets=_CORE_VB),
     "nordlyd-1.7b-ro-beam5": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", beams=5,
                                   datasets=HEADLINE_SETS),
     "nordlyd-1.7b-ro-vad": dict(kind="nordlyd", model="nordlyd-1.7b", style="reading_optimised", vad=True,
-                                datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb"]),
+                                datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb", "samtale_nn"]),
     # Sanity check, not a control: base Qwen3-ASR cannot do Norwegian (not in its language list; it is called
     # the way its authors intend, language auto-detected). Nordlyd starts from NB's custom-tokenizer copy of it.
-    "qwen3-asr-1.7b": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b",
-                           datasets=["fleurs_nb", "samtale_nb", "npsc_nb"] + PROBE_SETS),
+    "qwen3-asr-1.7b": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b", datasets=["fleurs_nb", "samtale_nb"]),
     # Danish is in Qwen3-ASR's list and is the closest written language to Bokmål: how much transfers?
     "qwen3-asr-1.7b-da": dict(kind="qwen", family="qwen", model="qwen3-asr-1.7b", force_language="Danish",
                               datasets=["fleurs_nb", "samtale_nb"]),
     "nb-whisper-large": dict(kind="whisper", model="nb-whisper-large", datasets=_ALL_RO),
     "nb-whisper-large-beam5": dict(kind="whisper", model="nb-whisper-large", beams=5, datasets=HEADLINE_SETS),
     "nb-whisper-large-verbatim": dict(kind="whisper", model="nb-whisper-large-verbatim", style="verbatim",
-                                      datasets=_CORE),
+                                      datasets=_CORE_VB),
     "nb-whisper-large-verbatim-beam5": dict(kind="whisper", model="nb-whisper-large-verbatim", style="verbatim",
                                             beams=5, datasets=HEADLINE_SETS),
     # Bokmål-only model per its card, so not run on Nynorsk.
@@ -96,7 +96,9 @@ SYSTEMS = {
     "nb-whisper-small": dict(kind="whisper", model="nb-whisper-small", datasets=["fleurs_nb"]),
     "nb-whisper-base": dict(kind="whisper", model="nb-whisper-base", datasets=["fleurs_nb"]),
     "nb-whisper-tiny": dict(kind="whisper", model="nb-whisper-tiny", datasets=["fleurs_nb"]),
-    "whisper-large-v3": dict(kind="whisper", family="openai", model="whisper-large-v3", datasets=_ALL_RO),
+    # greedy large-v3: the beam-5 variant is the reference; interference/channel only for the NB pair and Nordlyd
+    "whisper-large-v3": dict(kind="whisper", family="openai", model="whisper-large-v3",
+                             datasets=_CORE + _BEHAVIOUR + TRANSLATION_SETS + CONTINUATION_SETS),
     "whisper-large-v3-beam5": dict(kind="whisper", family="openai", model="whisper-large-v3", beams=5,
                                    datasets=HEADLINE_SETS),
     "whisper-large-v3-no": dict(kind="whisper", family="openai", model="whisper-large-v3", lang_map={"nno": "nob"},
@@ -106,9 +108,9 @@ SYSTEMS = {
     # "Production" Whisper: faster-whisper's transcribe() with its defaults (Silero VAD, no-speech and log-prob
     # thresholds, temperature fallback, conditioning on previous text), i.e. how people actually deploy it.
     "nb-whisper-large-prod": dict(kind="whisper_prod", model="nb-whisper-large",
-                                  datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb"]),
+                                  datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb", "samtale_nn"]),
     "whisper-large-v3-prod": dict(kind="whisper_prod", family="openai", model="whisper-large-v3",
-                                  datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb"]),
+                                  datasets=_BEHAVIOUR + ["fleurs_nb", "samtale_nb", "samtale_nn"]),
 }
 BACKENDS = {"nordlyd": ["transformers", "vllm"], "whisper": ["transformers", "ct2"], "whisper_prod": ["ct2"],
             "qwen": ["transformers"]}

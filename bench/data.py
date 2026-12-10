@@ -19,7 +19,7 @@ Sets (all public, no Hugging Face login needed):
                 (OpenSLR 17, CC BY 4.0, read from a local copy: data/musan.tar.gz): any output is a hallucination.
   fleurs_padded FLEURS clips padded with 10-20 s of silence or quiet noise: hallucination with speech present.
   fleurs_noisy  120 FLEURS sentences mixed with instrumental MUSAN music, MUSAN noise, or 3 competing English
-                talkers at 20/10/5/0 dB SNR (relative to active speech level).
+                talkers at 10/5/0 dB SNR (relative to active speech level).
   channel       60 FLEURS + 60 NB Samtale (no-overlap) clips through telephone (8 kHz G.711 mu-law), Opus 12 kbit/s,
                 MP3 16 kbit/s and synthetic reverberation (RT60 0.6 s).
   fleurs_trunc  120 FLEURS / NB Samtale clips cut at 50-70 % of their length, scored against the *full* reference:
@@ -64,6 +64,7 @@ MUSAN_MIRRORS = ["https://openslr.elda.org/resources/17/musan.tar.gz",       # E
 ORDBANK_SHA256 = {"nob": "57d91cb3f17b85befa50a3b56fcaed9800ca665b39486fe97b668add914d5f60",
                   "nno": "32987494b77c54b5c3890e891b99e35d5a45a16643a5c1820cd5e02fd55b1b8d"}
 MUSAN_BYTES = 11086114085
+MUSAN_SHA256 = "86d1061c7e15b5c9e906777685c519701df51bfde3001e1070dcc9ffac955ee1"
 KEYWORD_LIST_SIZE = 8   # names per keyword list (true names in the utterance + same-source fillers)
 ORDBANK_URLS = {
     "nob": "https://www.nb.no/sbfil/leksikalske_databaser/ordbank/20220201_norsk_ordbank_nob_2005.tar.gz",
@@ -308,7 +309,7 @@ def keyword_lists(rows, universe: dict, group_of, seed: int, size: int = KEYWORD
     `size` entries; `keywords_distractor` = equally many entries from other groups that share no word with the
     utterance's names. `keyword_targets` = the normalised name words in the reference (what keywords should fix).
     Lists are short (<= ~30 words) so they fit Whisper's 223-token prompt window."""
-    from bench.normalize import basic
+    from bench.normalize import lenient
 
     rng = random.Random(seed)
     groups = sorted(universe)
@@ -327,8 +328,9 @@ def keyword_lists(rows, universe: dict, group_of, seed: int, size: int = KEYWORD
         rng.shuffle(others)
         r["keywords"] = " ".join(chosen)
         r["keywords_distractor"] = " ".join(others[:len(chosen)])
-        name_words = {t for p in present for w in p.split() for t in basic(w).split()}
-        ref_words = {t for w in ref_caps for t in basic(w).split()}
+        # normalised like the lenient scorer (hyphens joined: Sem-Jacobsen -> semjacobsen)
+        name_words = {t for p in present for w in p.split() for t in lenient(w).split()}
+        ref_words = {t for w in ref_caps for t in lenient(w).split()}
         r["keyword_targets"] = sorted(name_words & ref_words)
 
 
@@ -503,7 +505,7 @@ def prepare_samtale() -> dict[str, list[dict]]:
                     continue
                 if not (r.get("orthographic") or "").strip():
                     continue
-                if re.search(r"<(unint|unk)>", (r.get("orthographic") or "") + (r.get("verbatim") or "")
+                if re.search(r"<(unint|unk)>|%qqq", (r.get("orthographic") or "") + (r.get("verbatim") or "")
                              + (r.get("transcription") or "")):
                     continue   # unintelligible part: the reference is incomplete (as NPSC <qq>/<INAUDIBLE>)
                 audio, sr = sf.read(io.BytesIO(tf.extractfile(member).read()), dtype="float32", always_2d=True)
@@ -616,6 +618,15 @@ def prepare_musan(tar_path: Path, n_music=60, n_noise=60) -> dict[str, list[Path
         print(f"{tar_path}: {size} bytes, expected {MUSAN_BYTES} (incomplete download?); MUSAN parts skipped")
         print(MUSAN_HELP)
         return None
+    import hashlib
+    print(f"checking sha256 of {tar_path} ...", flush=True)
+    h = hashlib.sha256()
+    with open(tar_path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 24), b""):
+            h.update(block)
+    if h.hexdigest() != MUSAN_SHA256:
+        print(f"{tar_path}: sha256 {h.hexdigest()} != expected {MUSAN_SHA256}; MUSAN parts skipped")
+        return None
     print(f"reading {tar_path}: pass 1 (music annotations) ...", flush=True)
     vocals, n_noise_files = _musan_vocals(tar_path)
     n_instr = sum(v == "N" for v in vocals.values())
@@ -686,7 +697,7 @@ def _english_babble(n_voices=3, count=40, secs=30):
     return out
 
 
-def prepare_fleurs_noisy(musan, n_clips=120, snrs=(20, 10, 5, 0)) -> list[dict]:
+def prepare_fleurs_noisy(musan, n_clips=120, snrs=(10, 5, 0)) -> list[dict]:
     rows_in = load_rows("fleurs_nb")
     rng = np.random.default_rng(3)
     by_sentence = {}
@@ -752,16 +763,16 @@ def prepare_fleurs_padded(n=40) -> list[dict]:
 
 def prepare_ordbank() -> dict:
     """Norsk Ordbank (CC BY 4.0) -> compact tables for the lenient scorer:
-    variants_{lang}.json.gz: form -> [(lemma|inflection) keys shared by >=2 normed forms]  (gender ignored)
-    forms_{lang}.json.gz:    every normed alphabetic word form of the written standard."""
+    variants_{lang}.json.gz: form -> {lemma_id: [all its tags in that lemma]}, for every form that shares a
+        (lemma, tag) with another form (i.e. has an allowed parallel form). Tags merge masculine/feminine only;
+        imperatives are left out (they collide with nouns and adjectives and rarely occur in transcripts).
+    forms_{lang}.json.gz: every normed alphabetic word form of the written standard."""
     import gzip
     import hashlib
     import urllib.request
 
     out_dir = DATA_DIR / "ordbank"
     out_dir.mkdir(parents=True, exist_ok=True)
-    # merge only masculine/feminine (Bokmål allows both for most feminine nouns: boka/boken); keep neuter and
-    # the adjectival m/f vs nøyt distinction (stor/stort, en/et, min/mitt are not variants)
     merge = {"mask": "mf", "fem": "mf"}
     info = {}
     for lang, url in ORDBANK_URLS.items():
@@ -772,12 +783,12 @@ def prepare_ordbank() -> dict:
         if digest != ORDBANK_SHA256[lang]:
             raise SystemExit(f"{raw}: sha256 {digest} != pinned {ORDBANK_SHA256[lang]} (file changed upstream?)")
         info[lang] = dict(url=url, sha256=digest)
-        keys, forms = {}, set()
         with tarfile.open(raw) as tf:
             member = next(m for m in tf if m.isfile() and "fullform" in m.name)
             text = tf.extractfile(member).read().decode("latin1").splitlines()
         header = text[0].split("\t")
         col = {h: i for i, h in enumerate(header)}
+        readings, key_forms, forms = {}, {}, set()
         for line in text[1:]:
             f = line.split("\t")
             if len(f) < len(header) or f[col["NORMERING"]] != "normert":
@@ -786,18 +797,22 @@ def prepare_ordbank() -> dict:
             if not form.isalpha():
                 continue
             forms.add(form)
-            tag = " ".join(merge.get(t, t) for t in f[col["TAG"]].split() if t != "normert")
-            keys.setdefault(f"{f[col['LEMMA_ID']]}|{tag}", set()).add(form)
-        index = {}
-        for k, fs in keys.items():
-            if len(fs) > 1:
-                for form in fs:
-                    index.setdefault(form, []).append(k)
+            tags = f[col["TAG"]].split()
+            if "imp" in tags:
+                continue
+            # keep part of speech + inflection; drop syntax/valency annotations like <trans1> (not <perf-part>)
+            tag = " ".join(merge.get(t, t) for t in tags
+                           if t != "normert" and (not t.startswith("<") or t == "<perf-part>"))
+            lemma = f[col["LEMMA_ID"]]
+            readings.setdefault(form, {}).setdefault(lemma, set()).add(tag)
+            key_forms.setdefault((lemma, tag), set()).add(form)
+        variant_forms = {w for fs in key_forms.values() if len(fs) > 1 for w in fs}
+        table = {w: {lem: sorted(t) for lem, t in readings[w].items()} for w in sorted(variant_forms)}
         with gzip.open(out_dir / f"variants_{lang}.json.gz", "wt", encoding="utf-8") as f:
-            json.dump(index, f)
+            json.dump(table, f)
         with gzip.open(out_dir / f"forms_{lang}.json.gz", "wt", encoding="utf-8") as f:
             json.dump(sorted(forms), f)
-        print(f"ordbank {lang}: {len(forms)} forms, {len(index)} with allowed variants")
+        print(f"ordbank {lang}: {len(forms)} forms, {len(table)} with allowed parallel forms")
     return info
 
 

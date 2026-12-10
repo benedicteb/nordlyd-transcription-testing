@@ -38,7 +38,7 @@ from bench.normalize import lenient
 
 SR = 16000
 DEFAULT_LENGTHS = [5, 15, 30, 60, 120, 300, 540]   # FLEURS nb test is 75 min, so 540 s still has distinct variants
-DEFAULT_SYSTEMS = ["nordlyd-1.7b-ro", "nordlyd-0.6b-ro", "qwen3-asr-1.7b", "nb-whisper-large",
+DEFAULT_SYSTEMS = ["nordlyd-1.7b-ro", "nordlyd-0.6b-ro", "nb-whisper-large", "nb-whisper-large-beam5",
                    "nb-whisper-large-distil-turbo-beta", "nb-whisper-medium", "whisper-large-v3-turbo"]
 
 
