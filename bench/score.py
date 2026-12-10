@@ -7,6 +7,8 @@
 ASR scoring (corpus-level: total edits / total reference words):
   strict   basic normaliser, primary reference only
   lenient  lenient normaliser + Norsk Ordbank variant matching within the test set's written standard
+           + numbers: digits and Norwegian number words both accepted ("800" = "åtte hundre", via num2words, on
+           reference and output alike)
            (bench/normalize.pair) + the best of the alternative references of the same style (NPSC: verbatim
            `sentence_text` and normalised `normsentence_text`). The edit count comes from the best-matching
            reference; the word count (denominator) always from the primary one, so every system is divided by the
@@ -23,7 +25,8 @@ the comparison; combine as "!nooverlap+vbclean".
 Reference style: NB Samtale has an orthographic (written-standard) and a verbatim reference for the same audio.
 Each file is scored against both ("samtale_nb" and "samtale_nb@verbatim"); a system is compared on the style it
 aims for (reading-optimised/default -> orthographic; verbatim systems -> verbatim).
-CIs: cluster bootstrap (resampling whole speakers; FLEURS: whole sentences), 10 000 resamples.
+CIs: cluster bootstrap (resampling whole clusters: NPSC/NST speakers; FLEURS sentences; NB Samtale connected groups
+of speakers and recordings, since speakers recur across recordings), 10 000 resamples.
 Significance: PRIMARY comparisons (pre-registered below, lenient scoring) use a paired cluster sign-flip
 permutation test (100 000 permutations, p = (k+1)/(N+1)) with Holm correction over the primary family only.
 Everything else in comparisons.md is exploratory: unadjusted p, read as descriptive.
@@ -46,7 +49,7 @@ import pandas as pd
 
 from bench.common import (ANCHOR_SETS, ASR_SETS, HEADLINE_SETS, INDOMAIN_SETS, PROBE_SETS, RAW_DIR, RESULTS_DIR,
                           SYSTEMS, TRANSLATION_SETS, read_jsonl)
-from bench.normalize import basic, pair, pair_counted
+from bench.normalize import basic, pair, pair_counted, verbalize_numbers
 
 N_BOOT = 10_000
 N_PERM = 100_000
@@ -55,9 +58,12 @@ SCORINGS = ("strict", "lenient", "dedup")
 # Pre-registered primary comparisons, frozen by the git tag `preregistration` before the GPU run.
 # Each family at its authors' recommended decoding: Nordlyd greedy (NB's helper), Whisper beam 5 (NB-Whisper card).
 # NB Samtale rows use segments without overlapping speech. Holm correction applies to exactly these rows.
-# Decision rule (pre-registered): "A better" (or "B better") only if p_holm < 0.05 AND the point difference keeps its
-# sign under every sensitivity scoring (strict, dedup, no-runaway, capped, and recording clusters for NB Samtale);
-# otherwise "no clear difference". Rows 7-8 are positive controls: NB-Whisper should beat OpenAI Whisper on Norwegian.
+# Decision rule (pre-registered): "A better" (or "B better") only if p_holm < 0.05 (Holm over all nine; a missing row
+# counts as p = 1) AND the point difference keeps its sign under every sensitivity scoring (strict, dedup,
+# no-runaway, capped per-clip, no-digit clips); row 9 has one metric, so p_holm alone decides it. Otherwise "no clear
+# difference". Row 7 is the positive control: if NB-Whisper does not beat OpenAI Whisper on FLEURS ("A better"), all
+# other verdicts are suspended. Row 8 is a weaker control (NB Samtale is NB-anchored). NB Samtale rows cluster by
+# connected speaker/recording groups (speakers recur across recordings).
 PRIMARY = [
     ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "fleurs_nb", "Nordlyd 1.7B vs NB-Whisper large: read speech"),
     ("nordlyd-1.7b-ro", "nb-whisper-large-beam5", "samtale_nb!nooverlap", "… spontaneous Bokmål (NB-anchored)"),
@@ -138,7 +144,8 @@ def _vbclean(r):
     return not re.search(r"\d", r["ref"]) and "<foreign>" not in verb and not _ACRONYM.search(verb)
 
 
-SUBSETS = {"nooverlap": lambda r: not (r.get("meta") or {}).get("overlap"), "vbclean": _vbclean}
+SUBSETS = {"nooverlap": lambda r: not (r.get("meta") or {}).get("overlap"), "vbclean": _vbclean,
+           "nonum": lambda r: not re.search(r"\d", r["ref"])}
 
 
 def split_label(ds: str):
@@ -163,21 +170,29 @@ def utt_stats(rows, scoring="lenient", style=None) -> pd.DataFrame:
         candidates = [primary] + (alts if scoring != "strict" else [])
         lang = r.get("lang")
         hyp_raw = r.get("hyp") or ""
+        hyps = [hyp_raw]
+        if scoring != "strict":   # digits vs number words must not decide: accept both readings on both sides
+            candidates += [verbalize_numbers(c) for c in candidates if any(ch.isdigit() for ch in c)]
+            if any(ch.isdigit() for ch in hyp_raw):
+                hyps.append(verbalize_numbers(hyp_raw))
         fillers = "canon" if style == "verbatim" else "drop"
         best, n_words, n_chars, rewrites = None, None, None, 0
         for k, ref in enumerate(candidates):
-            nref, nhyp, nrw = _norm_pair(ref, hyp_raw, scoring, lang, fillers)
-            if k == 0:   # the denominator always comes from the primary reference
-                n_words, n_chars = len(nref.split()), len(nref)
-                if not nref:   # filler-only reference: any output is inserted
+            for hyp_c in hyps:
+                nref, nhyp, nrw = _norm_pair(ref, hyp_c, scoring, lang, fillers)
+                if k == 0 and n_words is None:   # the denominator always comes from the primary reference
+                    n_words, n_chars = len(nref.split()), len(nref)
+                if not n_words:   # filler-only reference: any output is inserted
                     nh = len(nhyp.split())
                     best, rewrites = (0, 0, nh, len(nhyp)), 0
                     break
-            e = _edits(nref, nhyp)
-            if e is None:
-                continue
-            if best is None or sum(e[:3]) < sum(best[:3]):
-                best, rewrites = e, nrw
+                e = _edits(nref, nhyp)
+                if e is None:
+                    continue
+                if best is None or sum(e[:3]) < sum(best[:3]):
+                    best, rewrites = e, nrw
+            if not n_words:
+                break
         if best is None:
             continue
         S, D, I, ce = best
@@ -503,8 +518,7 @@ def holm(pvals):
     return adj
 
 
-def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway=False, capped=False,
-           cluster_by=None):
+def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway=False, capped=False):
     """Paired cluster statistics on WER(A) - WER(B) over the utterances both have, both divided by the same
     primary-reference word counts. Bootstrap CI; optional sign-flip permutation p-value.
     exclude_runaway: drop utterances where either system ran away. capped: mean per-clip WER capped at 100 %
@@ -517,8 +531,6 @@ def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway
         m = m[~(m.runaway_a | m.runaway_b)]
     if capped:   # per-clip mean: each clip weighs 1, edits = capped clip WER
         m = m.assign(edits_a=m.clip_wer_capped_a, edits_b=m.clip_wer_capped_b, ref_words_a=1.0)
-    if cluster_by == "recording":   # NB Samtale: speakers within one recording share channel, room and topic
-        m = m.assign(cluster=m.meta_a.map(lambda x: x.get("source_file") or x.get("meeting") or "?"))
     g = m.groupby("cluster")[["edits_a", "edits_b", "ref_words_a"]].sum()
     ea, eb, w = g.edits_a.to_numpy(float), g.edits_b.to_numpy(float), g.ref_words_a.to_numpy(float)
     point = 100 * (ea.sum() - eb.sum()) / w.sum()
@@ -542,19 +554,26 @@ def paired(rows_a, rows_b, scoring, style, seed, permutations=0, exclude_runaway
 
 
 def paired_probe(rows_a, rows_b, seed, permutations=N_PERM):
-    """Hallucinated words per non-speech clip, A - B, paired over clips; sign-flip permutation over clips."""
+    """Hallucinated words per non-speech clip, A - B. Clips of the same synthetic noise type (or the same MUSAN file)
+    are near-duplicates, so the sign-flip permutation and the bootstrap work on those clusters, not on clips."""
     wa = {r["id"]: len(basic(r.get("hyp") or "").split()) for r in rows_a}
     wb = {r["id"]: len(basic(r.get("hyp") or "").split()) for r in rows_b}
+    cl = {r["id"]: r.get("cluster") or r["id"] for r in rows_a}
     ids = sorted(set(wa) & set(wb))
-    d = np.array([wa[i] - wb[i] for i in ids], float)
+    sums, counts = {}, {}
+    for i in ids:
+        sums[cl[i]] = sums.get(cl[i], 0.0) + wa[i] - wb[i]
+        counts[cl[i]] = counts.get(cl[i], 0) + 1
+    keys = sorted(sums)
+    d, c = np.array([sums[k] for k in keys]), np.array([counts[k] for k in keys], float)
     rng = np.random.default_rng(seed)
-    boots = np.concatenate([d[rng.integers(0, len(d), size=(2000, len(d)))].mean(1) for _ in range(5)])
-    lo, hi = np.percentile(boots, [2.5, 97.5])
-    t_obs, k = abs(d.mean()), 0
+    idx = rng.integers(0, len(d), size=(10_000, len(d)))
+    lo, hi = np.percentile(d[idx].sum(1) / c[idx].sum(1), [2.5, 97.5])
+    t_obs, k = abs(d.sum() / c.sum()), 0
     for start in range(0, permutations, 10_000):
         signs = rng.choice((-1.0, 1.0), size=(min(10_000, permutations - start), len(d)))
-        k += int((np.abs(signs @ d / len(d)) >= t_obs - 1e-12).sum())
-    return dict(n=len(ids), clusters=len(ids), diff=d.mean(), lo=lo, hi=hi,
+        k += int((np.abs(signs @ d / c.sum()) >= t_obs - 1e-12).sum())
+    return dict(n=len(ids), clusters=len(keys), diff=d.sum() / c.sum(), lo=lo, hi=hi,
                 a_better_clusters=int((d < 0).sum()), b_better_clusters=int((d > 0).sum()),
                 p_perm=(k + 1) / (permutations + 1), unit="words/clip")
 
@@ -590,12 +609,10 @@ def comparisons(tag=""):
         row["lenient, no runaway in either"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
         r = paired(ra, rb, "lenient", style, _seed(a, b, ds, "cap"), capped=True)
         row["capped per-clip mean"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
-        if dataset.startswith("samtale"):
-            r = paired(ra, rb, "lenient", style, _seed(a, b, ds, "rec"), cluster_by="recording")
-            row["lenient, recording clusters"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
-            rp = paired(ra, rb, "lenient", style, _seed(a, b, ds, "recp"), cluster_by="recording",
-                        permutations=N_PERM)
-            row["p_perm, recording clusters"] = rp["p_perm"]
+        na, nb = subset_rows(ra, "nonum"), subset_rows(rb, "nonum")
+        if na and nb:   # clips whose reference has no digits: number conventions cannot matter
+            r = paired(na, nb, "lenient", style, _seed(a, b, ds, "nonum"))
+            row["lenient, no-digit clips"] = f"{r['diff']:+.2f} [{r['lo']:+.2f}, {r['hi']:+.2f}]"
         signs = [np.sign(float(v.split()[0])) for k, v in row.items()
                  if k not in ("A", "B", "dataset") and isinstance(v, str)]
         row["robust_sign"] = len(set(signs)) == 1 and signs[0] != 0
@@ -603,8 +620,9 @@ def comparisons(tag=""):
     prim = pd.DataFrame(prim)
     sens = pd.DataFrame(sens)
     if "p_perm" in prim and not sens.empty:
-        ok = prim.p_perm.notna()
-        prim.loc[ok, "p_holm"] = holm(prim.loc[ok, "p_perm"].to_numpy())
+        # Holm over the full pre-registered family: a missing row counts as p = 1, never shrinks the family
+        prim["p_holm"] = holm(prim.p_perm.fillna(1.0).to_numpy())
+        prim.loc[prim.status != "ok", "p_holm"] = np.nan
         robust = {(r.A, r.B, r.dataset): r.robust_sign for r in sens.itertuples()}
 
         def verdict(r):
@@ -614,6 +632,13 @@ def comparisons(tag=""):
                 return "A better" if r["diff"] < 0 else "B better"
             return "no clear difference"
         prim["verdict"] = prim.apply(verdict, axis=1)
+        # pre-registered: row 7 (NB-Whisper vs OpenAI Whisper on FLEURS) is the positive control. If it does not come
+        # out "A better", the pipeline is suspect and every other primary verdict is suspended.
+        ctrl = prim[(prim.A == "nb-whisper-large-beam5") & (prim.B == "whisper-large-v3-beam5")
+                    & (prim.dataset == "fleurs_nb")]
+        if not ctrl.empty and ctrl.iloc[0].verdict != "A better":
+            others = ~prim.index.isin(ctrl.index) & (prim.status == "ok")
+            prim.loc[others, "verdict"] = "suspended (positive control failed)"
     expl = []
     for a, b in EXPLORATORY:
         for dataset in ASR_SETS:
@@ -654,7 +679,9 @@ def comparisons_md(prim, expl, parity, sens=None):
              "p_perm: paired cluster sign-flip permutation test (100 000), p = (k+1)/(N+1). p_holm: Holm over this "
              "table only. clusters A/B better: speakers (FLEURS: sentences; probe: clips) where A resp. B is better. "
              "verdict (pre-registered rule): a winner only if p_holm < 0.05 and the sign holds under every sensitivity "
-             "scoring below; otherwise 'no clear difference'.", ""]
+             "scoring below; otherwise 'no clear difference'. If the FLEURS positive control (NB-Whisper vs OpenAI "
+             "Whisper) is not 'A better', all other verdicts are suspended. NB Samtale rows cluster by connected "
+             "speaker/recording groups.", ""]
     if not prim.empty and "diff" in prim:
         t = prim.copy()
         t["diff (95% CI)"] = t.apply(lambda r: f"{r['diff']:+.2f} [{r.lo:+.2f}, {r.hi:+.2f}]" if r.status == "ok" else "", axis=1)
@@ -669,7 +696,8 @@ def comparisons_md(prim, expl, parity, sens=None):
         lines += ["## Sensitivity of the primary comparisons (diff in pp, 95% CI)", "",
                   "Does each primary result keep its sign under every scoring? strict = basic normaliser, primary "
                   "reference; lenient = headline; dedup = lenient with repetitions collapsed on both sides; no runaway = "
-                  "utterances where either system ran away removed; capped = mean per-clip WER capped at 100 %.", "",
+                  "utterances where either system ran away removed; capped = mean per-clip WER capped at 100 %; "
+                  "no-digit clips = only clips whose reference has no digits.", "",
                   sens.to_markdown(index=False), ""]
     if not expl.empty:
         t = expl.copy()

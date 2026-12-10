@@ -275,7 +275,7 @@ def prepare_noise_probe(musan=None) -> list[dict]:
             wav = out_dir / "audio" / f"{uid}.wav"
             sf.write(wav, audio, SR, subtype="PCM_16")
             rows.append(dict(id=uid, audio=str(wav.relative_to(DATA_DIR)), duration=len(audio) / SR, ref="",
-                             refs_alt=[], lang="nob", source="noise_probe", cluster=f"musan-{kind}",
+                             refs_alt=[], lang="nob", source="noise_probe", cluster=f"musan:{path.name}",
                              meta=dict(kind=f"musan-{kind}", file=path.name)))
     write_jsonl(out_dir / "manifest.jsonl", rows)
     return rows
@@ -515,11 +515,28 @@ def prepare_samtale() -> dict[str, list[dict]]:
                 sf.write(wav, audio, SR, subtype="PCM_16")
                 rows.append(dict(id=uid, audio=str(wav.relative_to(DATA_DIR)), duration=len(audio) / SR,
                                  ref=r["orthographic"], refs_alt=[], ref_styles={"verbatim": r["verbatim"]},
-                                 lang=lang, source=name, cluster=f"spk{r['speaker_id']}",
+                                 lang=lang, source=name, cluster=f"spk{r['speaker_id']}",   # replaced by speaker/recording groups below
                                  meta=dict(speaker_id=r["speaker_id"], dialect=r["dialect"], gender=r["gender"],
                                            source_type=r["source_type"], source_file=r["source_file_id"],
                                            overlap=bool(r["overlap_previous"] or r["overlap_next"]))))
         rows.sort(key=lambda r: r["id"])
+        # bootstrap/permutation unit: speakers recur across recordings and recordings share speakers, so the
+        # independent unit is a connected group of speakers and recordings (union-find over both)
+        parent = {}
+
+        def find(x):
+            while parent.setdefault(x, x) != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        for r in rows:
+            a, b = find("s:" + r["meta"]["speaker_id"]), find("r:" + r["meta"]["source_file"])
+            if a != b:
+                parent[max(a, b)] = min(a, b)
+        roots = {}
+        for r in rows:
+            g = roots.setdefault(find("s:" + r["meta"]["speaker_id"]), f"grp{len(roots):02d}")
+            r["cluster"] = g
         # keyword universe per recording: capitalised words that are not sentence-initial (names, places, brands)
         universe = {}
         for r in rows:
@@ -528,7 +545,8 @@ def prepare_samtale() -> dict[str, list[dict]]:
                       seed=13 if name == "samtale_nb" else 14)
         write_jsonl(DATA_DIR / name / "manifest.jsonl", rows)
         print(f"{name}: {len(rows)} segments, {sum(r['duration'] for r in rows) / 60:.1f} min, "
-              f"{len({r['cluster'] for r in rows})} speakers")
+              f"{len({r['meta']['speaker_id'] for r in rows})} speakers in {len({r['cluster'] for r in rows})} "
+              f"connected speaker/recording groups")
         results[name] = rows
     return results
 

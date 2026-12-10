@@ -159,7 +159,7 @@ memory (`--max-loaded`) and evicts the least recently used.
 | Phase | Command | Output |
 |---|---|---|
 | `eval` | `python -m bench.run_eval` | every system on its sets (below), batch 1, transformers: hypotheses + per-clip latency in `results/raw/` |
-| `keywords` | `run_eval --force-datasets npsc_nb samtale_nb --keywords-field keywords[_distractor]` | per-utterance name lists (true names + fillers) vs equally long distractor lists; Nordlyd keywords, Whisper prompt |
+| `keywords` | `run_eval --force-datasets samtale_nb --keywords-field keywords[_distractor]` | per-utterance name lists (true names + fillers) vs equally long distractor lists; Nordlyd keywords, Whisper prompt |
 | `prod` | `run_eval --backend ct2 --systems *-prod` | Whisper as deployed: faster-whisper defaults with Silero VAD (Nordlyd + VAD runs in `eval`) |
 | `ct2` | `run_eval --backend ct2` | Whisper on CTranslate2 (faster-whisper's engine): parity with transformers + latency |
 | `throughput` | `run_eval --batch-size {4,8,16,32} --datasets fleurs_nb` | throughput (RTFx) and memory vs batch size, transformers and CTranslate2 |
@@ -194,12 +194,12 @@ NB's training. Parameter counts for the size plots: `PARAMS_M` in `bench/common.
 
 | set | role | what | n |
 |---|---|---|---|
-| `fleurs_nb` | main | Google FLEURS `nb_no` test: read Wikipedia (FLoRes) sentences, CC BY 4.0. **Few readers** (329 of 357 clips female) and no speaker ids: CIs cover these sentences and readers | 357 clips of 247 sentences, 75 min |
-| `samtale_nb`, `samtale_nn` | main, **NB-anchored** | NB Samtale test (Språkbanken, CC0): spontaneous podcasts and live events, 5 dialect areas, orthographic **and** verbatim references. A third of segments overlap other speakers (`!nooverlap` subsets) | nb: 770 segments, 52 speakers, 103 min; nn: 260, 19 speakers, 32 min |
+| `fleurs_nb` | main | Google FLEURS `nb_no` test: read Wikipedia (FLoRes) sentences, CC BY 4.0. **Few readers** (329 of 357 clips female) and no speaker ids: CIs resample sentences only, so they understate reader variability | 357 clips of 247 sentences, 75 min |
+| `samtale_nb`, `samtale_nn` | main, **NB-anchored** | NB Samtale test (Språkbanken, CC0): spontaneous podcasts and live events, 5 dialect areas, orthographic **and** verbatim references. A third of segments overlap other speakers (`!nooverlap` subsets). Speakers recur across recordings, so the statistical unit is a connected speaker/recording group | nb: 766 segments, 52 speakers, 13 groups, 102 min; nn: 258, 19 speakers, 10 groups, 32 min |
 | `npsc_nb`, `npsc_nn` | in-domain, plausibly seen | NPSC test split, parliament (CC0); verbatim + NPSC's normalised references | nb: 1000 from 78 speakers; nn: 791 from 13 speakers (≈4 effective) |
 | `nst` | anchor | NST test (Språkbanken, CC0): read sentences, one close-talk and one distant-microphone shard; NST *train* is in both NB families' data | 991 |
 | `fleurs_nb2en` | translation | FLEURS nb audio with the `en_us` text of the same sentence | 357 |
-| `noise_probe` | hallucination | silence, white/pink/brown noise, hum, clicks, beeps (96) + instrumental MUSAN music and MUSAN noise (48) | 144 |
+| `noise_probe` | hallucination | silence, white/pink/brown noise, hum, clicks, beeps (96 clips of 8 noise types) + instrumental MUSAN music and MUSAN noise (48 files); clips of one noise type are near-duplicates, so the statistical unit is the noise type or MUSAN file (56) | 144 |
 | `fleurs_padded` | hallucination with speech | FLEURS clips (≤ 14 s) with 2–3 s before and 10–20 s of silence or quiet noise after, ≤ 29.5 s in total | 40 |
 | `fleurs_noisy` | robustness | 120 FLEURS sentences × {instrumental MUSAN music, MUSAN noise, 3 competing English talkers} × {10, 5, 0} dB SNR (relative to active speech level) | 1080 |
 | `channel` | robustness | 60 FLEURS + 60 NB Samtale (no overlap) clips × {telephone: 300–3400 Hz + 8 kHz G.711 μ-law, Opus 12 kbit/s, MP3 16 kbit/s, synthetic reverberation RT60 0.6 s} | 480 |
@@ -221,7 +221,9 @@ against generic prompting.
   basic normaliser (lowercase, punctuation, tags and NB Samtale's `%eee`/`%heh` markers removed, é→e, `%` after a
   number → prosent, real digit groups joined) against the primary reference. *lenient* (the headline) adds: filled
   pauses dropped (incl. NB Samtale's *emm*, *mmm*), hyphens joined, common abbreviations expanded, the best of the
-  same-style alternative references (NPSC: verbatim and normalised), and **Norsk Ordbank parallel forms on aligned
+  same-style alternative references (NPSC: verbatim and normalised), **numbers in either form** (digits and
+  Norwegian number words both accepted, on reference and output alike: "ca. 800" = "cirka åtte hundre"; via
+  num2words, so spoken year forms like "nittennittisju" are not covered), and **Norsk Ordbank parallel forms on aligned
   word pairs**: an output word counts as correct if Ordbank lists it and the reference word it is aligned to under a
   common lemma with *identical readings* (part of speech and inflection; masculine/feminine merged; participle-
   adjective readings and imperatives ignored). So *blei/ble*, *styrka/styrket*, *boka/boken*, *trekkja/trekkje*
@@ -245,15 +247,16 @@ against generic prompting.
   1.7B vs NB-Whisper large on FLEURS and NB Samtale nb/nn (no overlapping speech); verbatim vs verbatim on NB Samtale
   restricted to clips where verbatim conventions (spelled-out numbers, acronyms, `<foreign>`) cannot decide it;
   Nordlyd 0.6B vs NB-Whisper medium (size-matched) on FLEURS and NB Samtale; NB-Whisper vs OpenAI Whisper as
-  positive controls (NB-Whisper should win on Norwegian, or the pipeline is broken); and hallucinated words per clip
-  on non-speech (Nordlyd 1.7B vs NB-Whisper large, raw decoders). Each is tested with a paired cluster sign-flip
-  permutation test (100 000 permutations, p = (k+1)/(N+1)), Holm-corrected over those nine only. **Decision rule:**
-  a winner is declared only if p_holm < 0.05 *and* the difference keeps its sign under every sensitivity scoring
-  (strict, dedup, no-runaway, capped per-clip, and for NB Samtale recording-level clusters; the hallucination row
-  has a single metric, so p_holm alone decides it); otherwise "no clear difference". Everything else is exploratory and uncorrected. 95% CIs are cluster bootstraps (10 000 resamples of
-  whole speakers; FLEURS: whole sentences; NB Samtale also by recording). Changes after the tag are reported as
-  deviations, next to the frozen result. With few clusters (NPSC Nynorsk: about 4 effective speakers; NB Samtale
-  Nynorsk: about 12) intervals are wide and claims are about those speakers.
+  positive controls; and hallucinated words per clip on non-speech (Nordlyd 1.7B vs NB-Whisper large, both greedy
+  raw decoders). Each is tested with a paired cluster sign-flip permutation test (100 000 permutations,
+  p = (k+1)/(N+1)) and Holm-corrected over all nine (a missing row counts as p = 1). Clusters: FLEURS sentences;
+  NB Samtale connected speaker/recording groups (13 Bokmål, 10 Nynorsk, so the smallest possible p is ~0.0001 and
+  ~0.002); probe noise types and MUSAN files. **Decision rule:** a winner is declared only if p_holm < 0.05 *and* the
+  difference keeps its sign under every sensitivity scoring (strict, dedup, no-runaway, capped per-clip, no-digit
+  clips; the hallucination row has a single metric, so p_holm alone decides it); otherwise "no clear difference".
+  **Positive control:** if NB-Whisper does not beat OpenAI Whisper on FLEURS (row 7), every other verdict is
+  suspended; row 8 (NB Samtale) is a weaker control because NB Samtale is NB-anchored. Everything else is
+  exploratory and uncorrected. Changes after the tag are reported as deviations, next to the frozen result.
 - **Decoding and prompting:** Nordlyd uses NB's own `make_prompt()` (vendored unmodified in `third_party/`); base
   Qwen3-ASR uses `qwen_asr`; Whisper uses `language=no|nn`, `task=transcribe`. English output follows each family's
   documentation: Nordlyd `target_lang=eng`; NB-Whisper `task=transcribe, language=en` (its card); OpenAI

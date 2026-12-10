@@ -57,7 +57,8 @@ FILLERS = {"eh", "ehm", "eeh", "eee", "ee", "øh", "øhm", "øøh", "hm", "hmm",
 # Abbreviations as they look after basic() (punctuation -> space), expanded on both sides.
 ABBREVIATIONS = {"bl a": "blant annet", "f eks": "for eksempel", "ca": "cirka", "osv": "og så videre",
                  "dvs": "det vil si", "pga": "på grunn av", "mht": "med hensyn til", "nr": "nummer",
-                 "kr": "kroner", "pst": "prosent", "mrd": "milliarder", "mill": "millioner", "kl": "klokka"}
+                 "kr": "kroner", "pst": "prosent", "mrd": "milliarder", "mill": "millioner", "kl": "klokka",
+                 "e kr": "etter kristus", "f kr": "før kristus"}
 _ABBR = re.compile(r"\b(" + "|".join(re.escape(k) for k in sorted(ABBREVIATIONS, key=len, reverse=True)) + r")\b")
 
 
@@ -81,6 +82,17 @@ def lenient(text: str, lang: str | None = None, fillers: str = "drop") -> str:
     if fillers == "canon":
         return " ".join("eh" if w in FILLERS else w for w in text.split())
     return " ".join(w for w in text.split() if w not in FILLERS)
+
+
+_INT = re.compile(r"(?<![\d,.])\d{1,9}(?![\d,.]\d)")
+
+
+def verbalize_numbers(text: str) -> str:
+    """Integers written out as Norwegian (Bokmål) number words: '800' -> 'åtte hundre'. Used only as an extra
+    allowed reading of reference and output (score.py), so digits vs words cannot decide a comparison."""
+    from num2words import num2words
+
+    return _INT.sub(lambda m: f" {num2words(int(m.group(0)), lang='no')} ", text)
 
 
 def no_fillers(text: str) -> str:

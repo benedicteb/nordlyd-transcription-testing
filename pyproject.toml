@@ -22,6 +22,7 @@ dependencies = [
     "ctranslate2>=4.5",         # Whisper on the CTranslate2 engine (CUDA 12 / cuDNN 9 libs come with torch)
     "faster-whisper>=1.1",
     "sacrebleu>=2.4",           # chrF/BLEU for speech translation
+    "num2words>=0.5",           # digits <-> Norwegian number words as an extra accepted reading
     "av>=12",                   # PyAV (bundled FFmpeg): Opus/MP3/G.711 for the channel-degradation set
 ]
 
