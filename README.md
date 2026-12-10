@@ -257,6 +257,14 @@ against generic prompting.
   **Positive control:** if NB-Whisper does not beat OpenAI Whisper on FLEURS (row 7), every other verdict is
   suspended; row 8 (NB Samtale) is a weaker control because NB Samtale is NB-anchored. Everything else is
   exploratory and uncorrected. Changes after the tag are reported as deviations, next to the frozen result.
+- **Deviations from the pre-registration** (all made before the full run; `git diff preregistration` shows them):
+  1. *CTranslate2 Whisper input features.* The CTranslate2 path padded the log-mel spectrogram of clips under 30 s
+     with zeros, where transformers pads the audio, so the padded part looked like sound rather than silence. The GPU
+     smoke test showed it: NB-Whisper medium wrote "t." on 2 of 4 silent clips under CTranslate2 and nothing under
+     transformers. The audio is now padded first, which gives exactly transformers' features (on CPU with
+     NB-Whisper tiny, identical transcripts went from 10 to 16 of 16 clips). This affects only CTranslate2 runs
+     (engine parity, latency, throughput, speed); no primary comparison uses CTranslate2. The `-prod` systems run
+     faster-whisper's own decoding and keep its behaviour, as deployed.
 - **Decoding and prompting:** Nordlyd uses NB's own `make_prompt()` (vendored unmodified in `third_party/`); base
   Qwen3-ASR uses `qwen_asr`; Whisper uses `language=no|nn`, `task=transcribe`. English output follows each family's
   documentation: Nordlyd `target_lang=eng`; NB-Whisper `task=transcribe, language=en` (its card); OpenAI

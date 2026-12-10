@@ -326,7 +326,11 @@ class WhisperCT2:
         from faster_whisper.audio import pad_or_trim
 
         tok = self._tokenizer(lang)
-        feats = np.stack([pad_or_trim(self.fw.feature_extractor(a)) for a in audios]).astype(np.float32)
+        # Pad the audio (not the spectrogram) to 30 s, as transformers and OpenAI's whisper do: padding the log-mel
+        # with zeros makes the padded region look like sound (0) instead of silence (about -1.5), and Whisper then
+        # writes e.g. "t." on silent clips. Padding first gives the same features as transformers.
+        feats = np.stack([pad_or_trim(self.fw.feature_extractor(np.pad(a, (0, 30 * SR - len(a)))))
+                          for a in audios]).astype(np.float32)
         prompt = list(tok.sot_sequence) + [tok.no_timestamps]
         cap = token_budget(max(len(a) for a in audios) / SR)
         # CTranslate2's Whisper generates at most max_length // 2 tokens (OpenAI's sample_len = n_text_ctx // 2)
