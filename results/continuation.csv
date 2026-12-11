@@ -1,0 +1,9 @@
+system,dataset,n,words_beyond_cut_per_clip,clips_with_3plus_pct
+nb-whisper-large,fleurs_trunc,120,0.43333333333333335,4.166666666666667
+nordlyd-0.6b-ro,fleurs_trunc,120,0.38333333333333336,3.3333333333333335
+nordlyd-1.7b-ro,fleurs_trunc,120,0.38333333333333336,1.6666666666666667
+whisper-large-v3,fleurs_trunc,120,0.4083333333333333,2.5
+nb-whisper-large,samtale_trunc,120,0.2916666666666667,3.3333333333333335
+nordlyd-0.6b-ro,samtale_trunc,120,0.4583333333333333,5.0
+nordlyd-1.7b-ro,samtale_trunc,120,0.44166666666666665,5.0
+whisper-large-v3,samtale_trunc,120,0.44166666666666665,4.166666666666667

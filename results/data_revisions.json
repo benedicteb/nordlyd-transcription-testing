@@ -1,0 +1,18 @@
+{
+  "fleurs_parquet": "168de341b3db6859a9bac1c50a2ef5e3b47647e0",
+  "npsc": "e906435cc445e38961d86f3ebf53a7b38603b903",
+  "nb_samtale": "1c7028101858b854d3d568761778d8f63bb7e33f",
+  "nst": "f57f05c811f41c08204541f86b63597243ec1622",
+  "noise_probe": "synthetic-v1-seed0+musan",
+  "musan": "https://openslr.trmal.net/resources/17/musan.tar.gz (local copy)",
+  "ordbank": {
+    "nob": {
+      "url": "https://www.nb.no/sbfil/leksikalske_databaser/ordbank/20220201_norsk_ordbank_nob_2005.tar.gz",
+      "sha256": "57d91cb3f17b85befa50a3b56fcaed9800ca665b39486fe97b668add914d5f60"
+    },
+    "nno": {
+      "url": "https://www.nb.no/sbfil/leksikalske_databaser/ordbank/20220201_norsk_ordbank_nno_2012.tar.gz",
+      "sha256": "32987494b77c54b5c3890e891b99e35d5a45a16643a5c1820cd5e02fd55b1b8d"
+    }
+  }
+}

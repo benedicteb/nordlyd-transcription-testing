@@ -1,0 +1,81 @@
+{
+  "system": "nb-whisper-large-distil-turbo-beta",
+  "spec": {
+    "kind": "whisper",
+    "model": "nb-whisper-large-distil-turbo-beta",
+    "datasets": [
+      "fleurs_nb",
+      "samtale_nb",
+      "npsc_nb",
+      "nst",
+      "noise_probe"
+    ]
+  },
+  "model_repo": [
+    "NbAiLab/nb-whisper-large-distil-turbo-beta",
+    "5f3a904a7ff82fbf3de5c48d59edf9c59b820773"
+  ],
+  "dataset": "fleurs_nb",
+  "backend": "ct2",
+  "batch_size": 1,
+  "keywords_field": null,
+  "n": 357,
+  "audio_s": 4488.96,
+  "wall_s": 26.950385083968285,
+  "rtfx": 166.56385376364452,
+  "load_s": 0.8825700940215029,
+  "torch_peak_alloc_mb": 0.0,
+  "nvml_peak_used_mb": 3178.3125,
+  "nvml_after_load_mb": 2944.3125,
+  "memory_note": "",
+  "env": {
+    "python": "3.12.16",
+    "torch": "2.9.1+cu128",
+    "cuda": "12.8",
+    "host": "gpu-node",
+    "kernel": "7.3.6-arch1-2",
+    "git_sha": "725efe2577a0e5d4cfaf6a4186af7adb1fe8644b",
+    "git_dirty": false,
+    "transformers": "4.57.6",
+    "qwen-asr": "0.0.6",
+    "vllm": "0.14.0",
+    "ctranslate2": "4.9.2",
+    "faster-whisper": "1.2.1",
+    "jiwer": "4.0.0",
+    "sacrebleu": "2.6.0",
+    "data_revisions": {
+      "fleurs_parquet": "168de341b3db6859a9bac1c50a2ef5e3b47647e0",
+      "npsc": "e906435cc445e38961d86f3ebf53a7b38603b903",
+      "nb_samtale": "1c7028101858b854d3d568761778d8f63bb7e33f",
+      "nst": "f57f05c811f41c08204541f86b63597243ec1622",
+      "noise_probe": "synthetic-v1-seed0+musan",
+      "musan": "https://openslr.trmal.net/resources/17/musan.tar.gz (local copy)",
+      "ordbank": {
+        "nob": {
+          "url": "https://www.nb.no/sbfil/leksikalske_databaser/ordbank/20220201_norsk_ordbank_nob_2005.tar.gz",
+          "sha256": "57d91cb3f17b85befa50a3b56fcaed9800ca665b39486fe97b668add914d5f60"
+        },
+        "nno": {
+          "url": "https://www.nb.no/sbfil/leksikalske_databaser/ordbank/20220201_norsk_ordbank_nno_2012.tar.gz",
+          "sha256": "32987494b77c54b5c3890e891b99e35d5a45a16643a5c1820cd5e02fd55b1b8d"
+        }
+      }
+    },
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "gpu_mem_gb": 23.5,
+    "nvidia_smi": {
+      "driver_version": "620.85.02",
+      "pstate": "P2",
+      "clocks.sm": "2760 MHz",
+      "clocks.mem": "10251 MHz",
+      "clocks.max.sm": "3150 MHz",
+      "power.draw": "281.85 W",
+      "power.limit": "500.00 W",
+      "temperature.gpu": "63.16",
+      "persistence_mode": "Disabled",
+      "display_active": "Disabled",
+      "memory.used": "2660 MiB"
+    }
+  },
+  "finished": "2026-12-10T18:42:24"
+}

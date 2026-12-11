@@ -1,0 +1,10 @@
+A,B,dataset,strict,lenient,dedup,"lenient, no runaway in either",capped per-clip mean,"lenient, no-digit clips",robust_sign
+nordlyd-1.7b-ro,nb-whisper-large-beam5,fleurs_nb,"-0.12 [-0.78, +0.51]","-0.58 [-1.11, -0.08]","-0.58 [-1.10, -0.09]","-0.58 [-1.11, -0.09]","-0.57 [-1.21, +0.02]","-0.42 [-0.95, +0.11]",True
+nordlyd-1.7b-ro,nb-whisper-large-beam5,samtale_nb!nooverlap,"-6.93 [-8.80, -5.36]","-7.54 [-9.24, -6.08]","-7.68 [-9.51, -6.12]","-7.54 [-9.22, -6.07]","-5.77 [-7.68, -4.38]","-7.99 [-9.58, -6.58]",True
+nordlyd-1.7b-ro,nb-whisper-large-beam5,samtale_nn!nooverlap,"-9.08 [-11.06, -5.20]","-9.61 [-11.61, -5.55]","-9.93 [-11.91, -5.74]","-9.61 [-11.57, -5.56]","-7.48 [-9.62, -3.89]","-9.53 [-12.11, -4.90]",True
+nordlyd-1.7b-vb,nb-whisper-large-verbatim-beam5,samtale_nb@verbatim!nooverlap+vbclean,"+1.92 [+1.38, +2.43]","+0.61 [-0.26, +1.31]","+0.09 [-0.69, +0.80]","+0.61 [-0.28, +1.29]","+0.12 [-0.98, +1.19]","+0.61 [-0.27, +1.29]",True
+nordlyd-0.6b-ro,nb-whisper-medium-beam5,fleurs_nb,"+0.24 [-0.67, +1.11]","-0.74 [-1.43, -0.12]","-0.74 [-1.43, -0.12]","-0.74 [-1.43, -0.12]","-0.66 [-1.40, +0.10]","-1.05 [-1.91, -0.30]",False
+nordlyd-0.6b-ro,nb-whisper-medium-beam5,samtale_nb!nooverlap,"-7.63 [-9.27, -5.42]","-8.23 [-9.88, -6.02]","-8.41 [-9.97, -6.19]","-8.23 [-9.82, -6.12]","-6.84 [-8.46, -5.27]","-8.57 [-10.37, -6.42]",True
+nb-whisper-large-beam5,whisper-large-v3-beam5,fleurs_nb,"-2.11 [-2.92, -1.31]","-2.39 [-3.17, -1.62]","-2.39 [-3.17, -1.62]","-2.39 [-3.16, -1.63]","-2.72 [-3.66, -1.80]","-2.78 [-3.64, -1.94]",True
+nb-whisper-large-beam5,whisper-large-v3-beam5,samtale_nb!nooverlap,"+2.72 [+1.00, +4.56]","+3.33 [+1.64, +5.26]","+3.39 [+1.69, +5.32]","+3.38 [+1.75, +5.25]","+0.82 [-1.30, +3.25]","+3.31 [+1.70, +5.27]",True
+nordlyd-1.7b-ro,nb-whisper-large,noise_probe,,,,,,,True
