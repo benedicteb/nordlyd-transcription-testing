@@ -1,0 +1,128 @@
+[18:00:05] keywords: uv run --frozen python -m bench.run_eval --systems nordlyd-1.7b-ro nb-whisper-large whisper-large-v3 --force-datasets samtale_nb --keywords-field keywords
+== nordlyd-1.7b-ro (transformers) on samtale_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 4546.00it/s]
+  nordlyd-1.7b-ro samtale_nb: 1/766
+  nordlyd-1.7b-ro samtale_nb: 51/766
+  nordlyd-1.7b-ro samtale_nb: 101/766
+  nordlyd-1.7b-ro samtale_nb: 151/766
+  nordlyd-1.7b-ro samtale_nb: 201/766
+  nordlyd-1.7b-ro samtale_nb: 251/766
+  nordlyd-1.7b-ro samtale_nb: 301/766
+  nordlyd-1.7b-ro samtale_nb: 351/766
+  nordlyd-1.7b-ro samtale_nb: 401/766
+  nordlyd-1.7b-ro samtale_nb: 451/766
+  nordlyd-1.7b-ro samtale_nb: 501/766
+  nordlyd-1.7b-ro samtale_nb: 551/766
+  nordlyd-1.7b-ro samtale_nb: 601/766
+  nordlyd-1.7b-ro samtale_nb: 651/766
+  nordlyd-1.7b-ro samtale_nb: 701/766
+  nordlyd-1.7b-ro samtale_nb: 751/766
+  -> nordlyd-1.7b-ro__samtale_nb__transformers_kw.jsonl: 766 clips, 102.3 min audio in 285.8 s (RTFx 21.5), peak alloc 4092 MB
+== nb-whisper-large (transformers) on samtale_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 10979.85it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.47it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  3.74it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  3.47it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+Device set to use cuda:0
+The attention mask is not set and cannot be inferred from input because pad token is same as eos token. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+  nb-whisper-large samtale_nb: 1/766
+  nb-whisper-large samtale_nb: 51/766
+  nb-whisper-large samtale_nb: 101/766
+  nb-whisper-large samtale_nb: 151/766
+  nb-whisper-large samtale_nb: 201/766
+  nb-whisper-large samtale_nb: 251/766
+  nb-whisper-large samtale_nb: 301/766
+  nb-whisper-large samtale_nb: 351/766
+  nb-whisper-large samtale_nb: 401/766
+  nb-whisper-large samtale_nb: 451/766
+  nb-whisper-large samtale_nb: 501/766
+  nb-whisper-large samtale_nb: 551/766
+  nb-whisper-large samtale_nb: 601/766
+  nb-whisper-large samtale_nb: 651/766
+  nb-whisper-large samtale_nb: 701/766
+  nb-whisper-large samtale_nb: 751/766
+  -> nb-whisper-large__samtale_nb__transformers_kw.jsonl: 766 clips, 102.3 min audio in 203.0 s (RTFx 30.2), peak alloc 3219 MB
+== whisper-large-v3 (transformers) on samtale_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7016.02it/s]
+Device set to use cuda:0
+  whisper-large-v3 samtale_nb: 1/766
+  whisper-large-v3 samtale_nb: 51/766
+  whisper-large-v3 samtale_nb: 101/766
+  whisper-large-v3 samtale_nb: 151/766
+  whisper-large-v3 samtale_nb: 201/766
+  whisper-large-v3 samtale_nb: 251/766
+  whisper-large-v3 samtale_nb: 301/766
+  whisper-large-v3 samtale_nb: 351/766
+  whisper-large-v3 samtale_nb: 401/766
+  whisper-large-v3 samtale_nb: 451/766
+  whisper-large-v3 samtale_nb: 501/766
+  whisper-large-v3 samtale_nb: 551/766
+  whisper-large-v3 samtale_nb: 601/766
+  whisper-large-v3 samtale_nb: 651/766
+  whisper-large-v3 samtale_nb: 701/766
+  whisper-large-v3 samtale_nb: 751/766
+  -> whisper-large-v3__samtale_nb__transformers_kw.jsonl: 766 clips, 102.3 min audio in 207.0 s (RTFx 29.6), peak alloc 3236 MB
+[18:11:55] keywords: uv run --frozen python -m bench.run_eval --systems nordlyd-1.7b-ro nb-whisper-large whisper-large-v3 --force-datasets samtale_nb --keywords-field keywords_distractor
+== nordlyd-1.7b-ro (transformers) on samtale_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 6413.31it/s]
+  nordlyd-1.7b-ro samtale_nb: 1/766
+  nordlyd-1.7b-ro samtale_nb: 51/766
+  nordlyd-1.7b-ro samtale_nb: 101/766
+  nordlyd-1.7b-ro samtale_nb: 151/766
+  nordlyd-1.7b-ro samtale_nb: 201/766
+  nordlyd-1.7b-ro samtale_nb: 251/766
+  nordlyd-1.7b-ro samtale_nb: 301/766
+  nordlyd-1.7b-ro samtale_nb: 351/766
+  nordlyd-1.7b-ro samtale_nb: 401/766
+  nordlyd-1.7b-ro samtale_nb: 451/766
+  nordlyd-1.7b-ro samtale_nb: 501/766
+  nordlyd-1.7b-ro samtale_nb: 551/766
+  nordlyd-1.7b-ro samtale_nb: 601/766
+  nordlyd-1.7b-ro samtale_nb: 651/766
+  nordlyd-1.7b-ro samtale_nb: 701/766
+  nordlyd-1.7b-ro samtale_nb: 751/766
+  -> nordlyd-1.7b-ro__samtale_nb__transformers_kwdistractor.jsonl: 766 clips, 102.3 min audio in 286.9 s (RTFx 21.4), peak alloc 4092 MB
+== nb-whisper-large (transformers) on samtale_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 10397.38it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.85it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.56it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+Device set to use cuda:0
+The attention mask is not set and cannot be inferred from input because pad token is same as eos token. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+  nb-whisper-large samtale_nb: 1/766
+  nb-whisper-large samtale_nb: 51/766
+  nb-whisper-large samtale_nb: 101/766
+  nb-whisper-large samtale_nb: 151/766
+  nb-whisper-large samtale_nb: 201/766
+  nb-whisper-large samtale_nb: 251/766
+  nb-whisper-large samtale_nb: 301/766
+  nb-whisper-large samtale_nb: 351/766
+  nb-whisper-large samtale_nb: 401/766
+  nb-whisper-large samtale_nb: 451/766
+  nb-whisper-large samtale_nb: 501/766
+  nb-whisper-large samtale_nb: 551/766
+  nb-whisper-large samtale_nb: 601/766
+  nb-whisper-large samtale_nb: 651/766
+  nb-whisper-large samtale_nb: 701/766
+  nb-whisper-large samtale_nb: 751/766
+  -> nb-whisper-large__samtale_nb__transformers_kwdistractor.jsonl: 766 clips, 102.3 min audio in 206.1 s (RTFx 29.8), peak alloc 3220 MB
+== whisper-large-v3 (transformers) on samtale_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 8773.03it/s]
+Device set to use cuda:0
+  whisper-large-v3 samtale_nb: 1/766
+  whisper-large-v3 samtale_nb: 51/766
+  whisper-large-v3 samtale_nb: 101/766
+  whisper-large-v3 samtale_nb: 151/766
+  whisper-large-v3 samtale_nb: 201/766
+  whisper-large-v3 samtale_nb: 251/766
+  whisper-large-v3 samtale_nb: 301/766
+  whisper-large-v3 samtale_nb: 351/766
+  whisper-large-v3 samtale_nb: 401/766
+  whisper-large-v3 samtale_nb: 451/766
+  whisper-large-v3 samtale_nb: 501/766
+  whisper-large-v3 samtale_nb: 551/766
+  whisper-large-v3 samtale_nb: 601/766
+  whisper-large-v3 samtale_nb: 651/766
+  whisper-large-v3 samtale_nb: 701/766
+  whisper-large-v3 samtale_nb: 751/766
+  -> whisper-large-v3__samtale_nb__transformers_kwdistractor.jsonl: 766 clips, 102.3 min audio in 206.9 s (RTFx 29.7), peak alloc 3235 MB

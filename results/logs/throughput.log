@@ -1,0 +1,368 @@
+[18:51:23] throughput: uv run --frozen python -m bench.run_eval --datasets fleurs_nb --batch-size 4 --systems nordlyd-1.7b-ro nordlyd-0.6b-ro nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nordlyd-1.7b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 6514.73it/s]
+  nordlyd-1.7b-ro fleurs_nb: 4/357
+  nordlyd-1.7b-ro fleurs_nb: 204/357
+  -> nordlyd-1.7b-ro__fleurs_nb__transformers_bs4.jsonl: 357 clips, 74.8 min audio in 61.6 s (RTFx 72.9), peak alloc 4535 MB
+== nordlyd-0.6b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 6772.95it/s]
+  nordlyd-0.6b-ro fleurs_nb: 4/357
+  nordlyd-0.6b-ro fleurs_nb: 204/357
+  -> nordlyd-0.6b-ro__fleurs_nb__transformers_bs4.jsonl: 357 clips, 74.8 min audio in 60.0 s (RTFx 74.8), peak alloc 2131 MB
+== nb-whisper-medium (transformers) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 11214.72it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+`torch_dtype` is deprecated! Use `dtype` instead!
+Device set to use cuda:0
+The attention mask is not set and cannot be inferred from input because pad token is same as eos token. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+  nb-whisper-medium fleurs_nb: 4/357
+  nb-whisper-medium fleurs_nb: 204/357
+  -> nb-whisper-medium__fleurs_nb__transformers_bs4.jsonl: 357 clips, 74.8 min audio in 34.7 s (RTFx 129.3), peak alloc 2105 MB
+== nb-whisper-large (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11523.87it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.71it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:01<00:00,  1.05it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:01<00:00,  1.16it/s]
+Device set to use cuda:0
+  nb-whisper-large fleurs_nb: 4/357
+  nb-whisper-large fleurs_nb: 204/357
+  -> nb-whisper-large__fleurs_nb__transformers_bs4.jsonl: 357 clips, 74.8 min audio in 46.1 s (RTFx 97.4), peak alloc 3998 MB
+== nb-whisper-large-beam5 (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 13374.69it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.92it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.62it/s]
+Device set to use cuda:0
+  nb-whisper-large-beam5 fleurs_nb: 4/357
+  nb-whisper-large-beam5 fleurs_nb: 204/357
+  -> nb-whisper-large-beam5__fleurs_nb__transformers_bs4.jsonl: 357 clips, 74.8 min audio in 123.2 s (RTFx 36.4), peak alloc 8226 MB
+== nb-whisper-large-distil-turbo-beta (transformers) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 8021.24it/s]
+Device set to use cuda:0
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 4/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 204/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__transformers_bs4.jsonl: 357 clips, 74.8 min audio in 14.1 s (RTFx 317.9), peak alloc 1762 MB
+== whisper-large-v3-turbo (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 9636.04it/s]
+Device set to use cuda:0
+  whisper-large-v3-turbo fleurs_nb: 4/357
+  whisper-large-v3-turbo fleurs_nb: 204/357
+  -> whisper-large-v3-turbo__fleurs_nb__transformers_bs4.jsonl: 357 clips, 74.8 min audio in 16.2 s (RTFx 276.9), peak alloc 1862 MB
+[18:57:47] throughput: uv run --frozen python -m bench.run_eval --backend ct2 --datasets fleurs_nb --batch-size 4 --systems nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nb-whisper-medium (ct2) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 10050.80it/s]
+  nb-whisper-medium fleurs_nb: 4/357
+  nb-whisper-medium fleurs_nb: 204/357
+  -> nb-whisper-medium__fleurs_nb__ct2_bs4.jsonl: 357 clips, 74.8 min audio in 28.6 s (RTFx 157.1), peak alloc 0 MB
+== nb-whisper-large (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 10212.57it/s]
+  nb-whisper-large fleurs_nb: 4/357
+  nb-whisper-large fleurs_nb: 204/357
+  -> nb-whisper-large__fleurs_nb__ct2_bs4.jsonl: 357 clips, 74.8 min audio in 46.1 s (RTFx 97.3), peak alloc 0 MB
+== nb-whisper-large-beam5 (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 12351.93it/s]
+  nb-whisper-large-beam5 fleurs_nb: 4/357
+  nb-whisper-large-beam5 fleurs_nb: 204/357
+  -> nb-whisper-large-beam5__fleurs_nb__ct2_bs4.jsonl: 357 clips, 74.8 min audio in 52.1 s (RTFx 86.1), peak alloc 0 MB
+== nb-whisper-large-distil-turbo-beta (ct2) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 7211.66it/s]
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 4/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 204/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__ct2_bs4.jsonl: 357 clips, 74.8 min audio in 22.5 s (RTFx 199.9), peak alloc 0 MB
+== whisper-large-v3-turbo (ct2) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7215.72it/s]
+  whisper-large-v3-turbo fleurs_nb: 4/357
+  whisper-large-v3-turbo fleurs_nb: 204/357
+  -> whisper-large-v3-turbo__fleurs_nb__ct2_bs4.jsonl: 357 clips, 74.8 min audio in 23.8 s (RTFx 188.9), peak alloc 0 MB
+[19:00:49] throughput: uv run --frozen python -m bench.run_eval --datasets fleurs_nb --batch-size 8 --systems nordlyd-1.7b-ro nordlyd-0.6b-ro nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nordlyd-1.7b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7349.05it/s]
+  nordlyd-1.7b-ro fleurs_nb: 8/357
+  -> nordlyd-1.7b-ro__fleurs_nb__transformers_bs8.jsonl: 357 clips, 74.8 min audio in 35.8 s (RTFx 125.5), peak alloc 5166 MB
+== nordlyd-0.6b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 11179.39it/s]
+  nordlyd-0.6b-ro fleurs_nb: 8/357
+  -> nordlyd-0.6b-ro__fleurs_nb__transformers_bs8.jsonl: 357 clips, 74.8 min audio in 34.4 s (RTFx 130.6), peak alloc 2753 MB
+== nb-whisper-medium (transformers) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 12438.37it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+`torch_dtype` is deprecated! Use `dtype` instead!
+Device set to use cuda:0
+The attention mask is not set and cannot be inferred from input because pad token is same as eos token. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+  nb-whisper-medium fleurs_nb: 8/357
+  -> nb-whisper-medium__fleurs_nb__transformers_bs8.jsonl: 357 clips, 74.8 min audio in 20.7 s (RTFx 217.1), peak alloc 2749 MB
+== nb-whisper-large (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11946.18it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.73it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.39it/s]
+Device set to use cuda:0
+  nb-whisper-large fleurs_nb: 8/357
+  -> nb-whisper-large__fleurs_nb__transformers_bs8.jsonl: 357 clips, 74.8 min audio in 28.8 s (RTFx 155.9), peak alloc 5063 MB
+== nb-whisper-large-beam5 (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11491.24it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.90it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.67it/s]
+Device set to use cuda:0
+  nb-whisper-large-beam5 fleurs_nb: 8/357
+  -> nb-whisper-large-beam5__fleurs_nb__transformers_bs8.jsonl: 357 clips, 74.8 min audio in 115.4 s (RTFx 38.9), peak alloc 13401 MB
+== nb-whisper-large-distil-turbo-beta (transformers) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 7488.49it/s]
+Device set to use cuda:0
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 8/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__transformers_bs8.jsonl: 357 clips, 74.8 min audio in 11.4 s (RTFx 394.1), peak alloc 1837 MB
+== whisper-large-v3-turbo (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7339.70it/s]
+Device set to use cuda:0
+  whisper-large-v3-turbo fleurs_nb: 8/357
+  -> whisper-large-v3-turbo__fleurs_nb__transformers_bs8.jsonl: 357 clips, 74.8 min audio in 12.5 s (RTFx 358.6), peak alloc 1937 MB
+[19:05:36] throughput: uv run --frozen python -m bench.run_eval --backend ct2 --datasets fleurs_nb --batch-size 8 --systems nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nb-whisper-medium (ct2) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 11200.26it/s]
+  nb-whisper-medium fleurs_nb: 8/357
+  -> nb-whisper-medium__fleurs_nb__ct2_bs8.jsonl: 357 clips, 74.8 min audio in 22.9 s (RTFx 195.8), peak alloc 0 MB
+== nb-whisper-large (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 10302.04it/s]
+  nb-whisper-large fleurs_nb: 8/357
+  -> nb-whisper-large__fleurs_nb__ct2_bs8.jsonl: 357 clips, 74.8 min audio in 37.9 s (RTFx 118.4), peak alloc 0 MB
+== nb-whisper-large-beam5 (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 10755.54it/s]
+  nb-whisper-large-beam5 fleurs_nb: 8/357
+  -> nb-whisper-large-beam5__fleurs_nb__ct2_bs8.jsonl: 357 clips, 74.8 min audio in 42.4 s (RTFx 106.0), peak alloc 0 MB
+== nb-whisper-large-distil-turbo-beta (ct2) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 7624.62it/s]
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 8/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__ct2_bs8.jsonl: 357 clips, 74.8 min audio in 21.6 s (RTFx 208.3), peak alloc 0 MB
+== whisper-large-v3-turbo (ct2) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 8205.11it/s]
+  whisper-large-v3-turbo fleurs_nb: 8/357
+  -> whisper-large-v3-turbo__fleurs_nb__ct2_bs8.jsonl: 357 clips, 74.8 min audio in 22.6 s (RTFx 198.8), peak alloc 0 MB
+[19:08:13] throughput: uv run --frozen python -m bench.run_eval --datasets fleurs_nb --batch-size 16 --systems nordlyd-1.7b-ro nordlyd-0.6b-ro nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nordlyd-1.7b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7187.62it/s]
+  nordlyd-1.7b-ro fleurs_nb: 16/357
+  -> nordlyd-1.7b-ro__fleurs_nb__transformers_bs16.jsonl: 357 clips, 74.8 min audio in 21.1 s (RTFx 212.7), peak alloc 6428 MB
+== nordlyd-0.6b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 9383.23it/s]
+  nordlyd-0.6b-ro fleurs_nb: 16/357
+  -> nordlyd-0.6b-ro__fleurs_nb__transformers_bs16.jsonl: 357 clips, 74.8 min audio in 19.7 s (RTFx 228.4), peak alloc 3999 MB
+== nb-whisper-medium (transformers) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 10725.23it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+`torch_dtype` is deprecated! Use `dtype` instead!
+Device set to use cuda:0
+The attention mask is not set and cannot be inferred from input because pad token is same as eos token. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+  nb-whisper-medium fleurs_nb: 16/357
+  -> nb-whisper-medium__fleurs_nb__transformers_bs16.jsonl: 357 clips, 74.8 min audio in 13.7 s (RTFx 328.5), peak alloc 3984 MB
+== nb-whisper-large (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 12038.76it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.85it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.46it/s]
+Device set to use cuda:0
+  nb-whisper-large fleurs_nb: 16/357
+  -> nb-whisper-large__fleurs_nb__transformers_bs16.jsonl: 357 clips, 74.8 min audio in 24.0 s (RTFx 186.8), peak alloc 7093 MB
+== nb-whisper-large-beam5 (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11347.20it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.90it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.61it/s]
+Device set to use cuda:0
+Traceback (most recent call last):
+  File "~/src/nordlyd-transcription-testing/bench/run_eval.py", line 158, in main
+    run_one(model, system, d, a.backend, a.batch_size, a.limit,
+  File "~/src/nordlyd-transcription-testing/bench/run_eval.py", line 81, in run_one
+    outs = model.transcribe(chunk_audio, lang, keywords=kw) if kw else model.transcribe(chunk_audio, lang)
+                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/bench/models.py", line 224, in transcribe
+    for i, r in zip(short, self._short([audios[i] for i in short], lang)):
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/bench/models.py", line 236, in _short
+    seqs = self.model.generate(input_features=feats.input_features.to(self.device, self.dtype),
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/generation_whisper.py", line 866, in generate
+    ) = self.generate_with_fallback(
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/generation_whisper.py", line 1038, in generate_with_fallback
+    seek_outputs = super().generate(
+                   ^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py", line 120, in decorate_context
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/generation/utils.py", line 2566, in generate
+    result = decoding_method(
+             ^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/generation/utils.py", line 3379, in _beam_search
+    model_kwargs["past_key_values"].reorder_cache(beam_idx)
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/cache_utils.py", line 1309, in reorder_cache
+    self.cross_attention_cache.reorder_cache(beam_idx)
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/cache_utils.py", line 832, in reorder_cache
+    self.layers[layer_idx].reorder_cache(beam_idx)
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/cache_utils.py", line 80, in reorder_cache
+    self.keys = self.keys.index_select(0, beam_idx.to(self.keys.device))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 294.00 MiB. GPU 0 has a total capacity of 23.54 GiB of which 457.69 MiB is free. Process 4229 has 101.36 MiB memory in use. Including non-PyTorch memory, this process has 22.86 GiB memory in use. Of the allocated memory 21.77 GiB is allocated by PyTorch, and 639.73 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)
+== nb-whisper-large-distil-turbo-beta (transformers) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 7453.89it/s]
+Device set to use cuda:0
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 16/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__transformers_bs16.jsonl: 357 clips, 74.8 min audio in 9.9 s (RTFx 454.0), peak alloc 2180 MB
+== whisper-large-v3-turbo (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 8019.70it/s]
+Device set to use cuda:0
+  whisper-large-v3-turbo fleurs_nb: 16/357
+  -> whisper-large-v3-turbo__fleurs_nb__transformers_bs16.jsonl: 357 clips, 74.8 min audio in 10.8 s (RTFx 417.1), peak alloc 2280 MB
+FAILED: nb-whisper-large-beam5/fleurs_nb
+!! throughput step failed (rc=1), continuing
+[19:10:19] throughput: uv run --frozen python -m bench.run_eval --backend ct2 --datasets fleurs_nb --batch-size 16 --systems nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nb-whisper-medium (ct2) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 11975.47it/s]
+  nb-whisper-medium fleurs_nb: 16/357
+  -> nb-whisper-medium__fleurs_nb__ct2_bs16.jsonl: 357 clips, 74.8 min audio in 20.2 s (RTFx 222.1), peak alloc 0 MB
+== nb-whisper-large (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 13514.03it/s]
+  nb-whisper-large fleurs_nb: 16/357
+  -> nb-whisper-large__fleurs_nb__ct2_bs16.jsonl: 357 clips, 74.8 min audio in 32.1 s (RTFx 140.0), peak alloc 0 MB
+== nb-whisper-large-beam5 (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11585.41it/s]
+  nb-whisper-large-beam5 fleurs_nb: 16/357
+  -> nb-whisper-large-beam5__fleurs_nb__ct2_bs16.jsonl: 357 clips, 74.8 min audio in 35.9 s (RTFx 125.0), peak alloc 0 MB
+== nb-whisper-large-distil-turbo-beta (ct2) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 7538.29it/s]
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 16/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__ct2_bs16.jsonl: 357 clips, 74.8 min audio in 19.4 s (RTFx 230.9), peak alloc 0 MB
+== whisper-large-v3-turbo (ct2) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7772.46it/s]
+  whisper-large-v3-turbo fleurs_nb: 16/357
+  -> whisper-large-v3-turbo__fleurs_nb__ct2_bs16.jsonl: 357 clips, 74.8 min audio in 20.1 s (RTFx 223.1), peak alloc 0 MB
+[19:12:36] throughput: uv run --frozen python -m bench.run_eval --datasets fleurs_nb --batch-size 32 --systems nordlyd-1.7b-ro nordlyd-0.6b-ro nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nordlyd-1.7b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7650.03it/s]
+  nordlyd-1.7b-ro fleurs_nb: 32/357
+  -> nordlyd-1.7b-ro__fleurs_nb__transformers_bs32.jsonl: 357 clips, 74.8 min audio in 15.5 s (RTFx 290.4), peak alloc 8951 MB
+== nordlyd-0.6b-ro (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 9686.61it/s]
+  nordlyd-0.6b-ro fleurs_nb: 32/357
+  -> nordlyd-0.6b-ro__fleurs_nb__transformers_bs32.jsonl: 357 clips, 74.8 min audio in 13.4 s (RTFx 335.9), peak alloc 6490 MB
+== nb-whisper-medium (transformers) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 12358.75it/s]
+`torch_dtype` is deprecated! Use `dtype` instead!
+`torch_dtype` is deprecated! Use `dtype` instead!
+Device set to use cuda:0
+The attention mask is not set and cannot be inferred from input because pad token is same as eos token. As a consequence, you may observe unexpected behavior. Please pass your input's `attention_mask` to obtain reliable results.
+  nb-whisper-medium fleurs_nb: 32/357
+  -> nb-whisper-medium__fleurs_nb__transformers_bs32.jsonl: 357 clips, 74.8 min audio in 12.2 s (RTFx 369.2), peak alloc 6502 MB
+== nb-whisper-large (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11804.96it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.80it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.75it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.30it/s]
+Device set to use cuda:0
+  nb-whisper-large fleurs_nb: 32/357
+  -> nb-whisper-large__fleurs_nb__transformers_bs32.jsonl: 357 clips, 74.8 min audio in 20.1 s (RTFx 223.2), peak alloc 11267 MB
+== nb-whisper-large-beam5 (transformers) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 12546.53it/s]
+Loading checkpoint shards:   0%|          | 0/2 [00:00<?, ?it/s]Loading checkpoint shards:  50%|█████     | 1/2 [00:00<00:00,  2.90it/s]Loading checkpoint shards: 100%|██████████| 2/2 [00:00<00:00,  4.64it/s]
+Device set to use cuda:0
+Traceback (most recent call last):
+  File "~/src/nordlyd-transcription-testing/bench/run_eval.py", line 158, in main
+    run_one(model, system, d, a.backend, a.batch_size, a.limit,
+  File "~/src/nordlyd-transcription-testing/bench/run_eval.py", line 81, in run_one
+    outs = model.transcribe(chunk_audio, lang, keywords=kw) if kw else model.transcribe(chunk_audio, lang)
+                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/bench/models.py", line 224, in transcribe
+    for i, r in zip(short, self._short([audios[i] for i in short], lang)):
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/bench/models.py", line 236, in _short
+    seqs = self.model.generate(input_features=feats.input_features.to(self.device, self.dtype),
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/generation_whisper.py", line 866, in generate
+    ) = self.generate_with_fallback(
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/generation_whisper.py", line 1038, in generate_with_fallback
+    seek_outputs = super().generate(
+                   ^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/utils/_contextlib.py", line 120, in decorate_context
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/generation/utils.py", line 2566, in generate
+    result = decoding_method(
+             ^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/generation/utils.py", line 3267, in _beam_search
+    model_outputs = self(**model_inputs, return_dict=True)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1775, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1786, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/modeling_whisper.py", line 1289, in forward
+    outputs = self.model(
+              ^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1775, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1786, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/modeling_whisper.py", line 1130, in forward
+    decoder_outputs = self.decoder(
+                      ^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1775, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1786, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/modeling_whisper.py", line 929, in forward
+    layer_outputs = decoder_layer(
+                    ^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/modeling_layers.py", line 94, in __call__
+    return super().__call__(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1775, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1786, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/utils/deprecation.py", line 172, in wrapped_func
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/modeling_whisper.py", line 519, in forward
+    hidden_states, cross_attn_weights = self.encoder_attn(
+                                        ^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1775, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1786, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/utils/deprecation.py", line 172, in wrapped_func
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "~/src/nordlyd-transcription-testing/.venv/lib/python3.12/site-packages/transformers/models/whisper/modeling_whisper.py", line 339, in forward
+    key_states = key_states.transpose(1, 2).contiguous()
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 586.00 MiB. GPU 0 has a total capacity of 23.54 GiB of which 725.69 MiB is free. Process 4229 has 101.36 MiB memory in use. Including non-PyTorch memory, this process has 22.60 GiB memory in use. Of the allocated memory 21.87 GiB is allocated by PyTorch, and 264.71 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)
+== nb-whisper-large-distil-turbo-beta (transformers) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 6982.36it/s]
+Device set to use cuda:0
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 32/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__transformers_bs32.jsonl: 357 clips, 74.8 min audio in 9.2 s (RTFx 486.7), peak alloc 2907 MB
+== whisper-large-v3-turbo (transformers) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 8726.56it/s]
+Device set to use cuda:0
+  whisper-large-v3-turbo fleurs_nb: 32/357
+  -> whisper-large-v3-turbo__fleurs_nb__transformers_bs32.jsonl: 357 clips, 74.8 min audio in 9.9 s (RTFx 453.5), peak alloc 3007 MB
+FAILED: nb-whisper-large-beam5/fleurs_nb
+!! throughput step failed (rc=1), continuing
+[19:14:23] throughput: uv run --frozen python -m bench.run_eval --backend ct2 --datasets fleurs_nb --batch-size 32 --systems nb-whisper-medium nb-whisper-large nb-whisper-large-beam5 nb-whisper-large-distil-turbo-beta whisper-large-v3-turbo
+== nb-whisper-medium (ct2) on fleurs_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 11021.64it/s]
+  nb-whisper-medium fleurs_nb: 32/357
+  -> nb-whisper-medium__fleurs_nb__ct2_bs32.jsonl: 357 clips, 74.8 min audio in 18.6 s (RTFx 241.1), peak alloc 0 MB
+== nb-whisper-large (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11464.02it/s]
+  nb-whisper-large fleurs_nb: 32/357
+  -> nb-whisper-large__fleurs_nb__ct2_bs32.jsonl: 357 clips, 74.8 min audio in 30.1 s (RTFx 148.9), peak alloc 0 MB
+== nb-whisper-large-beam5 (ct2) on fleurs_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 11605.71it/s]
+  nb-whisper-large-beam5 fleurs_nb: 32/357
+  -> nb-whisper-large-beam5__fleurs_nb__ct2_bs32.jsonl: 357 clips, 74.8 min audio in 34.0 s (RTFx 132.0), peak alloc 0 MB
+== nb-whisper-large-distil-turbo-beta (ct2) on fleurs_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 7901.85it/s]
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 32/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__ct2_bs32.jsonl: 357 clips, 74.8 min audio in 19.4 s (RTFx 231.6), peak alloc 0 MB
+== whisper-large-v3-turbo (ct2) on fleurs_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 6392.87it/s]
+  whisper-large-v3-turbo fleurs_nb: 32/357
+  -> whisper-large-v3-turbo__fleurs_nb__ct2_bs32.jsonl: 357 clips, 74.8 min audio in 20.0 s (RTFx 224.3), peak alloc 0 MB

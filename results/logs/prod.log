@@ -1,0 +1,83 @@
+[18:23:48] prod: uv run --frozen python -m bench.run_eval --backend ct2 --systems nb-whisper-large-prod whisper-large-v3-prod
+== nb-whisper-large-prod (ct2) on noise_probe, fleurs_padded, fleurs_nb, samtale_nb, samtale_nn
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 10225.02it/s]
+  nb-whisper-large-prod noise_probe: 1/144
+  nb-whisper-large-prod noise_probe: 51/144
+  nb-whisper-large-prod noise_probe: 101/144
+  -> nb-whisper-large-prod__noise_probe__ct2.jsonl: 144 clips, 39.4 min audio in 3.7 s (RTFx 641.3), peak alloc 0 MB
+  nb-whisper-large-prod fleurs_padded: 1/40
+  -> nb-whisper-large-prod__fleurs_padded__ct2.jsonl: 40 clips, 18.3 min audio in 12.8 s (RTFx 85.5), peak alloc 0 MB
+  nb-whisper-large-prod fleurs_nb: 1/357
+  nb-whisper-large-prod fleurs_nb: 51/357
+  nb-whisper-large-prod fleurs_nb: 101/357
+  nb-whisper-large-prod fleurs_nb: 151/357
+  nb-whisper-large-prod fleurs_nb: 201/357
+  nb-whisper-large-prod fleurs_nb: 251/357
+  nb-whisper-large-prod fleurs_nb: 301/357
+  nb-whisper-large-prod fleurs_nb: 351/357
+  -> nb-whisper-large-prod__fleurs_nb__ct2.jsonl: 357 clips, 74.8 min audio in 122.3 s (RTFx 36.7), peak alloc 0 MB
+  nb-whisper-large-prod samtale_nb: 1/766
+  nb-whisper-large-prod samtale_nb: 51/766
+  nb-whisper-large-prod samtale_nb: 101/766
+  nb-whisper-large-prod samtale_nb: 151/766
+  nb-whisper-large-prod samtale_nb: 201/766
+  nb-whisper-large-prod samtale_nb: 251/766
+  nb-whisper-large-prod samtale_nb: 301/766
+  nb-whisper-large-prod samtale_nb: 351/766
+  nb-whisper-large-prod samtale_nb: 401/766
+  nb-whisper-large-prod samtale_nb: 451/766
+  nb-whisper-large-prod samtale_nb: 501/766
+  nb-whisper-large-prod samtale_nb: 551/766
+  nb-whisper-large-prod samtale_nb: 601/766
+  nb-whisper-large-prod samtale_nb: 651/766
+  nb-whisper-large-prod samtale_nb: 701/766
+  nb-whisper-large-prod samtale_nb: 751/766
+  -> nb-whisper-large-prod__samtale_nb__ct2.jsonl: 766 clips, 102.3 min audio in 207.1 s (RTFx 29.6), peak alloc 0 MB
+  nb-whisper-large-prod samtale_nn: 1/258
+  nb-whisper-large-prod samtale_nn: 51/258
+  nb-whisper-large-prod samtale_nn: 101/258
+  nb-whisper-large-prod samtale_nn: 151/258
+  nb-whisper-large-prod samtale_nn: 201/258
+  nb-whisper-large-prod samtale_nn: 251/258
+  -> nb-whisper-large-prod__samtale_nn__ct2.jsonl: 258 clips, 31.8 min audio in 67.8 s (RTFx 28.1), peak alloc 0 MB
+== whisper-large-v3-prod (ct2) on noise_probe, fleurs_padded, fleurs_nb, samtale_nb, samtale_nn
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7472.84it/s]
+  whisper-large-v3-prod noise_probe: 1/144
+  whisper-large-v3-prod noise_probe: 51/144
+  whisper-large-v3-prod noise_probe: 101/144
+  -> whisper-large-v3-prod__noise_probe__ct2.jsonl: 144 clips, 39.4 min audio in 3.5 s (RTFx 672.5), peak alloc 0 MB
+  whisper-large-v3-prod fleurs_padded: 1/40
+  -> whisper-large-v3-prod__fleurs_padded__ct2.jsonl: 40 clips, 18.3 min audio in 12.4 s (RTFx 88.7), peak alloc 0 MB
+  whisper-large-v3-prod fleurs_nb: 1/357
+  whisper-large-v3-prod fleurs_nb: 51/357
+  whisper-large-v3-prod fleurs_nb: 101/357
+  whisper-large-v3-prod fleurs_nb: 151/357
+  whisper-large-v3-prod fleurs_nb: 201/357
+  whisper-large-v3-prod fleurs_nb: 251/357
+  whisper-large-v3-prod fleurs_nb: 301/357
+  whisper-large-v3-prod fleurs_nb: 351/357
+  -> whisper-large-v3-prod__fleurs_nb__ct2.jsonl: 357 clips, 74.8 min audio in 116.3 s (RTFx 38.6), peak alloc 0 MB
+  whisper-large-v3-prod samtale_nb: 1/766
+  whisper-large-v3-prod samtale_nb: 51/766
+  whisper-large-v3-prod samtale_nb: 101/766
+  whisper-large-v3-prod samtale_nb: 151/766
+  whisper-large-v3-prod samtale_nb: 201/766
+  whisper-large-v3-prod samtale_nb: 251/766
+  whisper-large-v3-prod samtale_nb: 301/766
+  whisper-large-v3-prod samtale_nb: 351/766
+  whisper-large-v3-prod samtale_nb: 401/766
+  whisper-large-v3-prod samtale_nb: 451/766
+  whisper-large-v3-prod samtale_nb: 501/766
+  whisper-large-v3-prod samtale_nb: 551/766
+  whisper-large-v3-prod samtale_nb: 601/766
+  whisper-large-v3-prod samtale_nb: 651/766
+  whisper-large-v3-prod samtale_nb: 701/766
+  whisper-large-v3-prod samtale_nb: 751/766
+  -> whisper-large-v3-prod__samtale_nb__ct2.jsonl: 766 clips, 102.3 min audio in 216.9 s (RTFx 28.3), peak alloc 0 MB
+  whisper-large-v3-prod samtale_nn: 1/258
+  whisper-large-v3-prod samtale_nn: 51/258
+  whisper-large-v3-prod samtale_nn: 101/258
+  whisper-large-v3-prod samtale_nn: 151/258
+  whisper-large-v3-prod samtale_nn: 201/258
+  whisper-large-v3-prod samtale_nn: 251/258
+  -> whisper-large-v3-prod__samtale_nn__ct2.jsonl: 258 clips, 31.8 min audio in 76.4 s (RTFx 24.9), peak alloc 0 MB

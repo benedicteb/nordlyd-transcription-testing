@@ -1,0 +1,141 @@
+[18:38:00] ct2: uv run --frozen python -m bench.run_eval --backend ct2 --systems nb-whisper-large nb-whisper-large-distil-turbo-beta nb-whisper-medium whisper-large-v3 whisper-large-v3-turbo --datasets fleurs_nb samtale_nb
+== nb-whisper-large (ct2) on fleurs_nb, samtale_nb
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Fetching 30 files: 100%|██████████| 30/30 [00:00<00:00, 10515.55it/s]
+  nb-whisper-large fleurs_nb: 1/357
+  nb-whisper-large fleurs_nb: 51/357
+  nb-whisper-large fleurs_nb: 101/357
+  nb-whisper-large fleurs_nb: 151/357
+  nb-whisper-large fleurs_nb: 201/357
+  nb-whisper-large fleurs_nb: 251/357
+  nb-whisper-large fleurs_nb: 301/357
+  nb-whisper-large fleurs_nb: 351/357
+  -> nb-whisper-large__fleurs_nb__ct2.jsonl: 357 clips, 74.8 min audio in 86.2 s (RTFx 52.1), peak alloc 0 MB
+  nb-whisper-large samtale_nb: 1/766
+  nb-whisper-large samtale_nb: 51/766
+  nb-whisper-large samtale_nb: 101/766
+  nb-whisper-large samtale_nb: 151/766
+  nb-whisper-large samtale_nb: 201/766
+  nb-whisper-large samtale_nb: 251/766
+  nb-whisper-large samtale_nb: 301/766
+  nb-whisper-large samtale_nb: 351/766
+  nb-whisper-large samtale_nb: 401/766
+  nb-whisper-large samtale_nb: 451/766
+  nb-whisper-large samtale_nb: 501/766
+  nb-whisper-large samtale_nb: 551/766
+  nb-whisper-large samtale_nb: 601/766
+  nb-whisper-large samtale_nb: 651/766
+  nb-whisper-large samtale_nb: 701/766
+  nb-whisper-large samtale_nb: 751/766
+  -> nb-whisper-large__samtale_nb__ct2.jsonl: 766 clips, 102.3 min audio in 144.8 s (RTFx 42.4), peak alloc 0 MB
+== nb-whisper-large-distil-turbo-beta (ct2) on fleurs_nb, samtale_nb
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 6840.03it/s]
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 1/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 51/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 101/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 151/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 201/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 251/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 301/357
+  nb-whisper-large-distil-turbo-beta fleurs_nb: 351/357
+  -> nb-whisper-large-distil-turbo-beta__fleurs_nb__ct2.jsonl: 357 clips, 74.8 min audio in 27.0 s (RTFx 166.6), peak alloc 0 MB
+  nb-whisper-large-distil-turbo-beta samtale_nb: 1/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 51/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 101/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 151/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 201/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 251/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 301/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 351/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 401/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 451/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 501/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 551/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 601/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 651/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 701/766
+  nb-whisper-large-distil-turbo-beta samtale_nb: 751/766
+  -> nb-whisper-large-distil-turbo-beta__samtale_nb__ct2.jsonl: 766 clips, 102.3 min audio in 54.0 s (RTFx 113.7), peak alloc 0 MB
+== nb-whisper-medium (ct2) on fleurs_nb, samtale_nb
+Fetching 29 files:   0%|          | 0/29 [00:00<?, ?it/s]Fetching 29 files: 100%|██████████| 29/29 [00:00<00:00, 10108.44it/s]
+  nb-whisper-medium fleurs_nb: 1/357
+  nb-whisper-medium fleurs_nb: 51/357
+  nb-whisper-medium fleurs_nb: 101/357
+  nb-whisper-medium fleurs_nb: 151/357
+  nb-whisper-medium fleurs_nb: 201/357
+  nb-whisper-medium fleurs_nb: 251/357
+  nb-whisper-medium fleurs_nb: 301/357
+  nb-whisper-medium fleurs_nb: 351/357
+  -> nb-whisper-medium__fleurs_nb__ct2.jsonl: 357 clips, 74.8 min audio in 55.4 s (RTFx 81.0), peak alloc 0 MB
+  nb-whisper-medium samtale_nb: 1/766
+  nb-whisper-medium samtale_nb: 51/766
+  nb-whisper-medium samtale_nb: 101/766
+  nb-whisper-medium samtale_nb: 151/766
+  nb-whisper-medium samtale_nb: 201/766
+  nb-whisper-medium samtale_nb: 251/766
+  nb-whisper-medium samtale_nb: 301/766
+  nb-whisper-medium samtale_nb: 351/766
+  nb-whisper-medium samtale_nb: 401/766
+  nb-whisper-medium samtale_nb: 451/766
+  nb-whisper-medium samtale_nb: 501/766
+  nb-whisper-medium samtale_nb: 551/766
+  nb-whisper-medium samtale_nb: 601/766
+  nb-whisper-medium samtale_nb: 651/766
+  nb-whisper-medium samtale_nb: 701/766
+  nb-whisper-medium samtale_nb: 751/766
+  -> nb-whisper-medium__samtale_nb__ct2.jsonl: 766 clips, 102.3 min audio in 94.8 s (RTFx 64.8), peak alloc 0 MB
+== whisper-large-v3 (ct2) on fleurs_nb, samtale_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 7255.44it/s]
+  whisper-large-v3 fleurs_nb: 1/357
+  whisper-large-v3 fleurs_nb: 51/357
+  whisper-large-v3 fleurs_nb: 101/357
+  whisper-large-v3 fleurs_nb: 151/357
+  whisper-large-v3 fleurs_nb: 201/357
+  whisper-large-v3 fleurs_nb: 251/357
+  whisper-large-v3 fleurs_nb: 301/357
+  whisper-large-v3 fleurs_nb: 351/357
+  -> whisper-large-v3__fleurs_nb__ct2.jsonl: 357 clips, 74.8 min audio in 85.5 s (RTFx 52.5), peak alloc 0 MB
+  whisper-large-v3 samtale_nb: 1/766
+  whisper-large-v3 samtale_nb: 51/766
+  whisper-large-v3 samtale_nb: 101/766
+  whisper-large-v3 samtale_nb: 151/766
+  whisper-large-v3 samtale_nb: 201/766
+  whisper-large-v3 samtale_nb: 251/766
+  whisper-large-v3 samtale_nb: 301/766
+  whisper-large-v3 samtale_nb: 351/766
+  whisper-large-v3 samtale_nb: 401/766
+  whisper-large-v3 samtale_nb: 451/766
+  whisper-large-v3 samtale_nb: 501/766
+  whisper-large-v3 samtale_nb: 551/766
+  whisper-large-v3 samtale_nb: 601/766
+  whisper-large-v3 samtale_nb: 651/766
+  whisper-large-v3 samtale_nb: 701/766
+  whisper-large-v3 samtale_nb: 751/766
+  -> whisper-large-v3__samtale_nb__ct2.jsonl: 766 clips, 102.3 min audio in 152.7 s (RTFx 40.2), peak alloc 0 MB
+== whisper-large-v3-turbo (ct2) on fleurs_nb, samtale_nb
+Fetching 11 files:   0%|          | 0/11 [00:00<?, ?it/s]Fetching 11 files: 100%|██████████| 11/11 [00:00<00:00, 9069.66it/s]
+  whisper-large-v3-turbo fleurs_nb: 1/357
+  whisper-large-v3-turbo fleurs_nb: 51/357
+  whisper-large-v3-turbo fleurs_nb: 101/357
+  whisper-large-v3-turbo fleurs_nb: 151/357
+  whisper-large-v3-turbo fleurs_nb: 201/357
+  whisper-large-v3-turbo fleurs_nb: 251/357
+  whisper-large-v3-turbo fleurs_nb: 301/357
+  whisper-large-v3-turbo fleurs_nb: 351/357
+  -> whisper-large-v3-turbo__fleurs_nb__ct2.jsonl: 357 clips, 74.8 min audio in 30.1 s (RTFx 149.2), peak alloc 0 MB
+  whisper-large-v3-turbo samtale_nb: 1/766
+  whisper-large-v3-turbo samtale_nb: 51/766
+  whisper-large-v3-turbo samtale_nb: 101/766
+  whisper-large-v3-turbo samtale_nb: 151/766
+  whisper-large-v3-turbo samtale_nb: 201/766
+  whisper-large-v3-turbo samtale_nb: 251/766
+  whisper-large-v3-turbo samtale_nb: 301/766
+  whisper-large-v3-turbo samtale_nb: 351/766
+  whisper-large-v3-turbo samtale_nb: 401/766
+  whisper-large-v3-turbo samtale_nb: 451/766
+  whisper-large-v3-turbo samtale_nb: 501/766
+  whisper-large-v3-turbo samtale_nb: 551/766
+  whisper-large-v3-turbo samtale_nb: 601/766
+  whisper-large-v3-turbo samtale_nb: 651/766
+  whisper-large-v3-turbo samtale_nb: 701/766
+  whisper-large-v3-turbo samtale_nb: 751/766
+  -> whisper-large-v3-turbo__samtale_nb__ct2.jsonl: 766 clips, 102.3 min audio in 59.7 s (RTFx 102.9), peak alloc 0 MB
